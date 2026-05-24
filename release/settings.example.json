@@ -1,0 +1,20 @@
+{
+  "_readme": "jarvis-graphify LLM config. Copy this to jarvis-graphify-in/settings.json in your project.",
+  "llm": {
+    "backend": "ollama",
+
+    "ollama": {
+      "base_url": "http://127.0.0.1:11434",
+      "model": "qwen3:4b"
+    },
+
+    "litellm": {
+      "_comment": "Use for any OpenAI-compatible API — LiteLLM proxy, Azure OpenAI, corporate endpoints",
+      "base_url": "https://your-litellm-server.example.com",
+      "model": "gpt-4o",
+      "api_key": "sk-YOUR-KEY-HERE",
+      "ssl_verify": true,
+      "_ssl_note": "Set ssl_verify to false for corporate or self-signed certificates"
+    }
+  }
+}

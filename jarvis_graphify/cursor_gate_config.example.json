@@ -1,0 +1,15 @@
+{
+  "_comment": "jarvis-graphify LLM config. Copy to .claude/, .cursor/, or .codex/ as cursor_gate_config.json",
+  "backend": "ollama",
+  "ollama": {
+    "base_url": "http://127.0.0.1:11434",
+    "model": "qwen3:4b"
+  },
+  "litellm": {
+    "base_url": "https://your-litellm-server.example.com",
+    "model": "gpt-4o",
+    "api_key_env": "JARVIS_LITELLM_API_KEY",
+    "_ssl_verify_comment": "Set to false for corporate/self-signed certificates",
+    "ssl_verify": true
+  }
+}

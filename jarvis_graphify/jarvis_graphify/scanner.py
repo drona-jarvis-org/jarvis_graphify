@@ -1,0 +1,335 @@
+"""Code entity scanner — extracts functions, classes, methods, and imports from source files."""
+from __future__ import annotations
+import ast
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Literal
+from .sensitive import scan_file_for_sensitive, summarise_findings
+
+NodeKind = Literal["function", "class", "method", "import", "file"]
+
+_IGNORE_DIRS = {
+    ".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
+    ".pytest_cache", "dist", "build", ".tox", ".eggs", "*.egg-info",
+    "jarvis-graphify-out", "graphify-out",
+}
+
+_CODE_EXTENSIONS = {
+    ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".go", ".rb", ".rs",
+    ".cs", ".cpp", ".c", ".h", ".hpp", ".kt", ".swift", ".php", ".scala",
+}
+
+
+@dataclass
+class CodeNode:
+    id: str
+    label: str
+    kind: NodeKind
+    file: str
+    line: int = 0
+    source_snippet: str = ""
+    docstring: str = ""
+    # enriched later
+    summary: str = ""
+    enrich_error: str = ""
+    # entry point detection
+    is_entry_point: bool = False
+    entry_point_type: str = ""   # "main" | "cli" | "route" | "entrypoint"
+    # sensitive data detection (file nodes only)
+    sensitive_meta: dict = field(default_factory=dict)
+
+
+@dataclass
+class CodeEdge:
+    source: str
+    target: str
+    relation: str  # calls | imports | contains | inherits
+
+
+@dataclass
+class ScanResult:
+    nodes: list[CodeNode] = field(default_factory=list)
+    edges: list[CodeEdge] = field(default_factory=list)
+
+
+def _safe_id(*parts: str) -> str:
+    combined = "_".join(p.strip("_.") for p in parts if p)
+    return re.sub(r"[^a-zA-Z0-9_]", "_", combined).strip("_").lower()
+
+
+def _rel(path: Path, root: Path) -> str:
+    try:
+        return str(path.relative_to(root))
+    except ValueError:
+        return str(path)
+
+
+# ── Python scanner ─────────────────────────────────────────────────────────
+
+# Decorator names that signal an entry point
+_ROUTE_DECORATORS = {
+    "route", "get", "post", "put", "delete", "patch", "head", "options",
+    "api_route", "app.route", "router.get", "router.post", "router.put",
+    "router.delete", "router.patch", "router.head",
+}
+_CLI_DECORATORS = {"command", "cli.command", "main.command", "group", "click.command"}
+_EP_NAMES = {"main", "run", "start", "serve", "execute", "entrypoint", "entry_point"}
+
+
+def _decorator_names(node: ast.FunctionDef | ast.AsyncFunctionDef) -> list[str]:
+    names: list[str] = []
+    for dec in node.decorator_list:
+        if isinstance(dec, ast.Name):
+            names.append(dec.id.lower())
+        elif isinstance(dec, ast.Attribute):
+            names.append(dec.attr.lower())
+            names.append(f"{getattr(dec.value, 'id', '')}.{dec.attr}".lower())
+        elif isinstance(dec, ast.Call):
+            func = dec.func
+            if isinstance(func, ast.Name):
+                names.append(func.id.lower())
+            elif isinstance(func, ast.Attribute):
+                names.append(func.attr.lower())
+    return names
+
+
+def _detect_entry_point(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[bool, str]:
+    """Return (is_entry_point, type_label) for a function node."""
+    decs = _decorator_names(node)
+    if any(d in _ROUTE_DECORATORS for d in decs):
+        return True, "route"
+    if any(d in _CLI_DECORATORS for d in decs):
+        return True, "cli"
+    if node.name.lower() in _EP_NAMES:
+        return True, "entrypoint"
+    return False, ""
+
+
+def _get_docstring(node: ast.AST) -> str:
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+        if (node.body and isinstance(node.body[0], ast.Expr)
+                and isinstance(node.body[0].value, ast.Constant)
+                and isinstance(node.body[0].value.value, str)):
+            return node.body[0].value.value.strip()[:300]
+    return ""
+
+
+def _scan_python(path: Path, root: Path, result: ScanResult) -> None:
+    rel = _rel(path, root)
+    stem = path.stem
+    source = path.read_text(encoding="utf-8", errors="replace")
+
+    try:
+        tree = ast.parse(source, filename=str(path))
+    except SyntaxError:
+        return
+
+    file_id = _safe_id(rel.replace("/", "_").replace(".", "_"))
+    sensitive_meta = summarise_findings(scan_file_for_sensitive(path))
+    result.nodes.append(CodeNode(
+        id=file_id, label=rel, kind="file", file=rel, line=0,
+        source_snippet="", sensitive_meta=sensitive_meta,
+    ))
+
+    for node in ast.walk(tree):
+        # imports
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                pkg = alias.name.split(".")[0]
+                imp_id = _safe_id("import", pkg)
+                if not any(n.id == imp_id for n in result.nodes):
+                    result.nodes.append(CodeNode(
+                        id=imp_id, label=pkg, kind="import", file=rel,
+                        line=node.lineno,
+                    ))
+                result.edges.append(CodeEdge(file_id, imp_id, "imports"))
+
+        elif isinstance(node, ast.ImportFrom):
+            if node.module:
+                pkg = node.module.split(".")[0]
+                imp_id = _safe_id("import", pkg)
+                if not any(n.id == imp_id for n in result.nodes):
+                    result.nodes.append(CodeNode(
+                        id=imp_id, label=pkg, kind="import", file=rel,
+                        line=node.lineno,
+                    ))
+                result.edges.append(CodeEdge(file_id, imp_id, "imports"))
+
+    # classes and their methods
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            cls_id = _safe_id(stem, node.name)
+            snippet = source.splitlines()[node.lineno - 1] if node.lineno <= len(source.splitlines()) else ""
+            result.nodes.append(CodeNode(
+                id=cls_id, label=node.name, kind="class", file=rel,
+                line=node.lineno, source_snippet=snippet.strip(),
+                docstring=_get_docstring(node),
+            ))
+            result.edges.append(CodeEdge(file_id, cls_id, "contains"))
+
+            for base in node.bases:
+                base_name = getattr(base, "id", None) or getattr(base, "attr", None)
+                if base_name:
+                    base_id = _safe_id(stem, base_name)
+                    result.edges.append(CodeEdge(cls_id, base_id, "inherits"))
+
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    meth_id = _safe_id(stem, node.name, item.name)
+                    msnippet = source.splitlines()[item.lineno - 1] if item.lineno <= len(source.splitlines()) else ""
+                    args = [a.arg for a in item.args.args]
+                    result.nodes.append(CodeNode(
+                        id=meth_id, label=f"{node.name}.{item.name}()",
+                        kind="method", file=rel, line=item.lineno,
+                        source_snippet=msnippet.strip(),
+                        docstring=_get_docstring(item),
+                    ))
+                    result.edges.append(CodeEdge(cls_id, meth_id, "contains"))
+
+    # top-level functions
+    for node in tree.body:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fn_id = _safe_id(stem, node.name)
+            snippet = source.splitlines()[node.lineno - 1] if node.lineno <= len(source.splitlines()) else ""
+            is_ep, ep_type = _detect_entry_point(node)
+            fn_node = CodeNode(
+                id=fn_id, label=f"{node.name}()", kind="function", file=rel,
+                line=node.lineno, source_snippet=snippet.strip(),
+                docstring=_get_docstring(node),
+                is_entry_point=is_ep, entry_point_type=ep_type,
+            )
+            result.nodes.append(fn_node)
+            result.edges.append(CodeEdge(file_id, fn_id, "contains"))
+
+    # detect `if __name__ == "__main__"` block — mark file as entry point
+    for node in tree.body:
+        if isinstance(node, ast.If):
+            test = node.test
+            if (isinstance(test, ast.Compare)
+                    and isinstance(test.left, ast.Name) and test.left.id == "__name__"
+                    and any(isinstance(c, ast.Constant) and c.value == "__main__"
+                            for c in test.comparators)):
+                # mark the file node as an entry point
+                for n in result.nodes:
+                    if n.id == file_id:
+                        n.is_entry_point = True
+                        n.entry_point_type = "main"
+                        break
+
+
+# ── Generic regex scanner (JS/TS/Java/Go/etc.) ─────────────────────────────
+
+_JS_IMPORT = re.compile(r"""(?:import\s+.*?\s+from\s+['"]([^'"]+)['"]|require\s*\(\s*['"]([^'"]+)['"]\s*\))""")
+_JS_FUNC = re.compile(r"""(?:function\s+(\w+)\s*\(|(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s+)?\(.*?\)\s*=>|(\w+)\s*:\s*(?:async\s+)?function)""")
+_JS_CLASS = re.compile(r"""class\s+(\w+)(?:\s+extends\s+(\w+))?""")
+_JAVA_IMPORT = re.compile(r"""import\s+([\w.]+);""")
+_JAVA_CLASS = re.compile(r"""(?:public|private|protected)?\s*class\s+(\w+)""")
+_JAVA_METHOD = re.compile(r"""(?:public|private|protected|static|\s)+[\w<>\[\]]+\s+(\w+)\s*\([^)]*\)\s*(?:throws\s+[\w,\s]+)?\{""")
+_GO_FUNC = re.compile(r"""func\s+(?:\(\w+\s+\*?\w+\)\s+)?(\w+)\s*\(""")
+_GO_IMPORT = re.compile(r'"([\w./]+)"')
+
+
+def _scan_generic(path: Path, root: Path, result: ScanResult) -> None:
+    rel = _rel(path, root)
+    ext = path.suffix.lower()
+    source = path.read_text(encoding="utf-8", errors="replace")
+    lines = source.splitlines()
+    stem = re.sub(r"[^a-zA-Z0-9]", "_", path.stem)
+
+    file_id = _safe_id(rel.replace("/", "_").replace(".", "_"))
+    sensitive_meta = summarise_findings(scan_file_for_sensitive(path))
+    result.nodes.append(CodeNode(id=file_id, label=rel, kind="file", file=rel,
+                                 sensitive_meta=sensitive_meta))
+
+    # imports
+    import_patterns: list[re.Pattern] = []
+    if ext in (".js", ".ts", ".tsx", ".jsx"):
+        import_patterns = [_JS_IMPORT]
+    elif ext in (".java", ".kt"):
+        import_patterns = [_JAVA_IMPORT]
+    elif ext == ".go":
+        import_patterns = [_GO_IMPORT]
+
+    seen_imports: set[str] = set()
+    for pat in import_patterns:
+        for m in pat.finditer(source):
+            raw = next(g for g in m.groups() if g)
+            pkg = raw.split("/")[0].split(".")[0]
+            if pkg and pkg not in seen_imports:
+                seen_imports.add(pkg)
+                imp_id = _safe_id("import", pkg)
+                if not any(n.id == imp_id for n in result.nodes):
+                    result.nodes.append(CodeNode(
+                        id=imp_id, label=pkg, kind="import", file=rel,
+                    ))
+                result.edges.append(CodeEdge(file_id, imp_id, "imports"))
+
+    # classes
+    if ext in (".js", ".ts", ".tsx", ".jsx", ".java", ".kt", ".cs"):
+        cls_pat = _JS_CLASS if ext in (".js", ".ts", ".tsx", ".jsx") else _JAVA_CLASS
+        for m in cls_pat.finditer(source):
+            name = m.group(1)
+            lineno = source[:m.start()].count("\n") + 1
+            cls_id = _safe_id(stem, name)
+            snippet = lines[lineno - 1].strip() if lineno <= len(lines) else ""
+            result.nodes.append(CodeNode(
+                id=cls_id, label=name, kind="class", file=rel,
+                line=lineno, source_snippet=snippet,
+            ))
+            result.edges.append(CodeEdge(file_id, cls_id, "contains"))
+            if ext in (".js", ".ts", ".tsx", ".jsx") and m.lastindex and m.lastindex >= 2 and m.group(2):
+                result.edges.append(CodeEdge(cls_id, _safe_id(stem, m.group(2)), "inherits"))
+
+    # functions / methods
+    fn_pat = None
+    if ext in (".js", ".ts", ".tsx", ".jsx"):
+        fn_pat = _JS_FUNC
+    elif ext in (".java", ".kt"):
+        fn_pat = _JAVA_METHOD
+    elif ext == ".go":
+        fn_pat = _GO_FUNC
+
+    if fn_pat:
+        for m in fn_pat.finditer(source):
+            name = next((g for g in m.groups() if g), None)
+            if not name or name in ("if", "for", "while", "switch", "catch"):
+                continue
+            lineno = source[:m.start()].count("\n") + 1
+            fn_id = _safe_id(stem, name)
+            snippet = lines[lineno - 1].strip() if lineno <= len(lines) else ""
+            result.nodes.append(CodeNode(
+                id=fn_id, label=f"{name}()", kind="function", file=rel,
+                line=lineno, source_snippet=snippet,
+            ))
+            result.edges.append(CodeEdge(file_id, fn_id, "contains"))
+
+
+# ── Public API ─────────────────────────────────────────────────────────────
+
+def scan_directory(root: Path) -> ScanResult:
+    """Recursively scan root for code files and return a ScanResult."""
+    result = ScanResult()
+    seen_ids: set[str] = set()
+
+    for path in sorted(root.rglob("*")):
+        # skip ignored dirs
+        if any(part in _IGNORE_DIRS or part.endswith(".egg-info") for part in path.parts):
+            continue
+        if not path.is_file() or path.suffix.lower() not in _CODE_EXTENSIONS:
+            continue
+
+        if path.suffix.lower() == ".py":
+            _scan_python(path, root, result)
+        else:
+            _scan_generic(path, root, result)
+
+    # deduplicate nodes by id (keep first)
+    seen: set[str] = set()
+    unique_nodes: list[CodeNode] = []
+    for n in result.nodes:
+        if n.id not in seen:
+            seen.add(n.id)
+            unique_nodes.append(n)
+    result.nodes = unique_nodes
+    return result

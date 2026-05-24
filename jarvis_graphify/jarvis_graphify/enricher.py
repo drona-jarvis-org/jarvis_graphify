@@ -1,0 +1,112 @@
+"""LLM enrichment — generates per-node working summaries with impact, why, and decay."""
+from __future__ import annotations
+import sys
+from .llm import call_llm
+from .scanner import CodeNode, NodeKind
+
+_SYSTEM = (
+    "You are a senior software architect performing a deep code review. "
+    "Answer in structured plain text. Be specific, technical, and concise. "
+    "Do NOT repeat the entity name in the opening sentence. Output plain text only — no markdown."
+)
+
+# ── Per-kind prompt templates ──────────────────────────────────────────────
+
+_PROMPTS: dict[str, str] = {
+    "function": """\
+Analyze this function and answer the following four questions in order, each on a new line prefixed with its label:
+
+WHAT: What does this function do mechanically? Describe its algorithm, inputs, and outputs.
+WHY: Why does this function exist in the project? What business or technical need does it serve?
+IMPACT: What breaks or degrades if this function is removed or incorrect? What other parts depend on it?
+EXTEND: How would a developer extend or modify this function? What are the key extension points?
+
+Function name: {label}
+File: {file} line {line}
+Signature: {snippet}
+Docstring: {docstring}
+""",
+
+    "method": """\
+Analyze this class method and answer the following four questions in order, each on a new line prefixed with its label:
+
+WHAT: What does this method do mechanically? Describe its algorithm, inputs, and outputs.
+WHY: Why does this method exist on this class? What responsibility does it carry?
+IMPACT: What breaks or degrades if this method is removed or incorrect?
+EXTEND: How would a developer override or extend this method?
+
+Method name: {label}
+File: {file} line {line}
+Signature: {snippet}
+Docstring: {docstring}
+""",
+
+    "class": """\
+Analyze this class and answer the following four questions in order, each on a new line prefixed with its label:
+
+WHAT: What is this class responsible for? Describe its core data and behaviour.
+WHY: Why does this class exist in the project? What domain concept does it model or what service does it provide?
+IMPACT: What parts of the system depend on this class? What breaks if it is removed or refactored?
+EXTEND: How would a developer subclass or extend this class? What are the key override points?
+
+Class name: {label}
+File: {file} line {line}
+Declaration: {snippet}
+Docstring: {docstring}
+""",
+
+    "file": """\
+Analyze this source file and answer the following four questions in order, each on a new line prefixed with its label:
+
+WHAT: What does this file contain and implement?
+WHY: What role does this file play in the overall project architecture?
+IMPACT: What would break if this file were removed or corrupted?
+EXTEND: How would a developer add new functionality to or via this file?
+
+File path: {label}
+""",
+
+    "import": """\
+Analyze this third-party library used in a software project and answer all five questions in order, each on a new line prefixed with its label:
+
+WHAT: What does this library do? Describe its core purpose and main capabilities.
+WHY: Why is it likely used in this project? What specific problem does it solve here?
+IMPACT: What features or functionality would break if this library were removed?
+DECAY: What is the decay risk of this library? Is it actively maintained, nearing end-of-life, or known to have poor long-term support? Rate: LOW / MEDIUM / HIGH and explain briefly.
+VULNERABILITIES: Based on your training knowledge, list any well-known CVEs or security issues associated with this library (common injection risks, deserialization issues, prototype pollution, etc.). If none are well-known, say "No widely known vulnerabilities."
+
+Library name: {label}
+""",
+}
+
+
+def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False) -> None:
+    """Mutate ALL nodes in-place (including imports) with LLM-generated working summaries.
+
+    Each summary covers: WHAT / WHY / IMPACT / EXTEND (code nodes) or
+    WHAT / WHY / IMPACT / DECAY / VULNERABILITIES (library nodes).
+    """
+    total = len(nodes)
+    for idx, node in enumerate(nodes, 1):
+        template = _PROMPTS.get(node.kind, "")
+        if not template:
+            continue
+
+        prompt = template.format(
+            label=node.label,
+            file=getattr(node, "file", ""),
+            line=getattr(node, "line", 0),
+            snippet=node.source_snippet or "(not available)",
+            docstring=node.docstring or "(none)",
+        )
+
+        if verbose:
+            print(f"  [{idx}/{total}] enriching {node.kind}: {node.label}", file=sys.stderr)
+
+        try:
+            node.summary = call_llm(config, prompt, _SYSTEM)
+        except Exception as exc:
+            node.summary = ""
+            node.enrich_error = str(exc)          # stored separately, not polluting summary
+            if verbose:
+                print(f"    ⚠ enrichment failed for {node.label}: {exc}", file=sys.stderr)

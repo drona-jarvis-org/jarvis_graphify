@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "jarvis-graphify"
+version = "1.0.0"
+description = "Enriched code knowledge graph — working summaries per node + library vulnerability analysis"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.9"
+dependencies = ["requests>=2.31.0"]
+
+[project.urls]
+Homepage = "https://github.com/dronaprod/jarvis_graphify"
+Repository = "https://github.com/dronaprod/jarvis_graphify"
+
+[project.scripts]
+jarvis-graphify = "jarvis_graphify.__main__:main"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["jarvis_graphify*"]
+
+[tool.setuptools.package-data]
+jarvis_graphify = ["skill.md"]

@@ -1,0 +1,10 @@
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+jarvis-graphify-out/
+.env
+cursor_gate_config.json

@@ -1,0 +1,58 @@
+# jarvis-graphify skill
+
+## Trigger
+`/jarvis-graphify`
+
+## What it does
+Scans any codebase and generates an enriched knowledge graph where **every node has a working summary**.
+
+### Code nodes (functions, methods, classes, files)
+Each gets a structured LLM summary with four sections:
+- 📌 **WHAT** — what it does mechanically
+- 🎯 **WHY** — why it exists in this project
+- ⚡ **IMPACT** — what breaks if it is removed or wrong
+- 🔧 **EXTEND** — how to extend or modify it
+
+### Library nodes (imports)
+Each gets a five-section profile from the LLM:
+- 📌 **WHAT** — what the library does
+- 🎯 **WHY** — why it is used in this project
+- ⚡ **IMPACT** — what breaks if removed
+- ⏳ **DECAY** — maintenance health (LOW / MEDIUM / HIGH) with explanation
+- 🔴 **VULNERABILITIES** — known CVEs and security issues from LLM training data
+
+### Entry points
+Automatically detected: `main`, `run`, `start`, Flask/FastAPI routes, Click CLI commands, `if __name__ == "__main__"` blocks. Shown as gold ⭐ stars in the graph.
+
+### Interactive traversal
+Click any node → see its summary + all **next nodes** (direct outgoing connections) as clickable chips in the sidebar. Click a chip to navigate to that node and see its next nodes — walk the entire graph step by step. A breadcrumb trail tracks where you've been.
+
+## Outputs (written to `jarvis-graphify-out/`)
+| File | Description |
+|------|-------------|
+| `graph.html` | Interactive vis.js graph with full sidebar |
+| `graph.json` | Full graph data (nodes, edges, summaries, traversals) |
+| `graph_understanding.md` | Text report of every entity with structured summaries |
+
+## Usage
+```bash
+jarvis-graphify .                  # full run — LLM summaries + library profiles
+jarvis-graphify . --no-enrich      # fast scan — structure only, no LLM calls
+jarvis-graphify . -v               # verbose — see each node being enriched
+jarvis-graphify /path/to/project   # any absolute path
+jarvis-graphify . --out /tmp/out   # custom output directory
+```
+
+## Config (cursor_gate_config.json)
+Place in `.claude/`, `.cursor/`, or `.codex/` in your project or any parent directory.
+
+**Ollama (local):**
+```json
+{ "backend": "ollama", "ollama": { "base_url": "http://127.0.0.1:11434", "model": "qwen3:4b" } }
+```
+
+**LiteLLM / corporate endpoint:**
+```json
+{ "backend": "litellm", "litellm": { "base_url": "https://...", "model": "gpt-4o", "api_key": "sk-...", "ssl_verify": false } }
+```
+> Use `"ssl_verify": false` for corporate / self-signed certificates.
