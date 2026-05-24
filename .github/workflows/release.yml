@@ -43,7 +43,8 @@ jobs:
             --name "${{ matrix.asset_name }}" \
             --distpath dist \
             --specpath /tmp \
-            jarvis_graphify/jarvis_graphify/__main__.py
+            --paths jarvis_graphify \
+            jarvis_graphify/entrypoint.py
 
       - name: Build executable (Windows)
         if: runner.os == 'Windows'
@@ -52,7 +53,8 @@ jobs:
             --onefile `
             --name "${{ matrix.asset_name }}" `
             --distpath dist `
-            jarvis_graphify\jarvis_graphify\__main__.py
+            --paths jarvis_graphify `
+            jarvis_graphify\entrypoint.py
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
