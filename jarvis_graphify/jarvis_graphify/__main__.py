@@ -63,9 +63,20 @@ def _cmd_scan(args) -> int:
         try:
             config = load_gate_config(root)
             backend = config.get("backend", "?")
-            model = (config.get("litellm", {}) if backend == "litellm"
-                     else config.get("ollama", {})).get("model", "?")
-            print(f"\n[2/3] Enriching {len(result.nodes)} nodes via {backend}/{model}…")
+            if backend == "ollama":
+                model = config.get("ollama", {}).get("model", "?")
+                detail = f"ollama  ({model})"
+            elif backend == "litellm":
+                model  = config.get("litellm", {}).get("model", "?")
+                url    = config.get("litellm", {}).get("base_url", "")
+                detail = f"litellm  model={model}" + (f"  url={url}" if url else "")
+            elif backend == "bedrock":
+                model_id = config.get("bedrock", {}).get("model_id", "?")
+                region   = config.get("bedrock", {}).get("region", "us-east-1")
+                detail   = f"bedrock  model={model_id}  region={region}"
+            else:
+                detail = backend
+            print(f"\n[2/3] Enriching {len(result.nodes)} nodes via {detail}…")
             enrich_nodes(result.nodes, config, verbose=args.verbose)
             failed = sum(1 for n in result.nodes if getattr(n, "enrich_error", ""))
             ok     = len(result.nodes) - failed

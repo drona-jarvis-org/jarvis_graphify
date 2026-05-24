@@ -58,20 +58,59 @@ def create_settings(target_dir: Path, force: bool = False) -> Path:
 
     settings_dir.mkdir(parents=True, exist_ok=True)
     template = {
-        "_readme": "jarvis-graphify LLM config. Set 'backend' to 'ollama' or 'litellm'.",
+        "_readme": (
+            "jarvis-graphify LLM config. Set 'backend' to 'ollama', 'litellm', or 'bedrock'.\n"
+            "Only the block matching your chosen backend needs to be filled in."
+        ),
         "llm": {
             "backend": "ollama",
+
             "ollama": {
+                "_comment": (
+                    "Local or self-hosted Ollama server. Supports any model available via Ollama "
+                    "(qwen3, llama3, mistral, phi3, gemma2, deepseek, etc.). "
+                    "Start server: ollama serve  |  Pull model: ollama pull qwen3:4b"
+                ),
                 "base_url": "http://127.0.0.1:11434",
-                "model": "qwen3:4b"
+                "model": "qwen3:4b",
+                "ssl_verify": True
             },
+
             "litellm": {
-                "_comment": "Use this block for any OpenAI-compatible API (LiteLLM, Azure, corporate endpoints)",
+                "_comment": (
+                    "Any OpenAI-compatible API. Works with: "
+                    "LiteLLM proxy (self-hosted unified gateway), "
+                    "self-hosted models via vLLM / TensorRT-LLM / custom Python OpenAI-style APIs, "
+                    "OpenRouter (https://openrouter.ai — 100+ models, one API key), "
+                    "Azure OpenAI, OpenAI, Groq, Together AI, Anyscale, and more."
+                ),
                 "base_url": "https://your-litellm-server.example.com",
                 "model": "gpt-4o",
                 "api_key": "sk-YOUR-KEY-HERE",
+                "api_key_env": "LITELLM_API_KEY",
                 "ssl_verify": True,
-                "_ssl_note": "Set ssl_verify to false for corporate/self-signed certificates"
+                "_ssl_note": "Set ssl_verify to false for corporate or self-signed certificates"
+            },
+
+            "bedrock": {
+                "_comment": (
+                    "AWS Bedrock — managed foundation models (Claude, Llama, Mistral, Titan, etc.). "
+                    "Credentials are read in order: (1) explicit keys below, "
+                    "(2) env vars AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN, "
+                    "(3) ~/.aws/credentials profile, (4) attached IAM role (EC2/ECS/Lambda)."
+                ),
+                "region": "us-east-1",
+                "model_id": "anthropic.claude-3-5-haiku-20241022-v1:0",
+                "aws_access_key_id": "",
+                "aws_secret_access_key": "",
+                "aws_session_token": "",
+                "_model_examples": {
+                    "claude_haiku":  "anthropic.claude-3-5-haiku-20241022-v1:0",
+                    "claude_sonnet": "anthropic.claude-3-5-sonnet-20241022-v2:0",
+                    "llama3_70b":    "meta.llama3-3-70b-instruct-v1:0",
+                    "mistral_large": "mistral.mistral-large-2402-v1:0",
+                    "titan_premier": "amazon.titan-text-premier-v1:0"
+                }
             }
         }
     }

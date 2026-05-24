@@ -6,14 +6,17 @@
 
 ## Install — one command
 
+**macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dronaprod/jarvis_graphify/main/release/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/dronaprod/jarvis-graphify/main/install.sh | bash
 ```
 
-> **Windows?** See [Windows install](#windows) below.
+**Windows (PowerShell):**
+```powershell
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/dronaprod/jarvis-graphify/main/install.ps1" -OutFile install.ps1; .\install.ps1
+```
 
-After install, restart your terminal (or run `source ~/.zshrc`), then verify:
-
+After install, restart your terminal then verify:
 ```bash
 jarvis-graphify --version
 ```
@@ -44,36 +47,56 @@ Every node in the graph gets a **working summary** written by your LLM:
 
 Plus:
 - **⭐ Entry point detection** — `main()`, HTTP routes, CLI commands, `__main__` blocks
-- **🔴 Sensitive file detection** — hardcoded credentials, tokens, PII, connection strings flagged in red
+- **🔴 Sensitive file detection** — credentials, tokens, PII, connection strings flagged red
 - **Traversal paths** — click any entry point and walk the graph node-by-node with breadcrumb trail
-- **Zero cloud dependency** — works fully offline with a local Ollama model
+- **Zero cloud dependency option** — works fully offline with a local Ollama model
 
 ---
 
 ## Quick start
 
-### 1 · Install (macOS / Linux)
+### 1 · Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/dronaprod/jarvis_graphify/main/release/install.sh | bash
-source ~/.zshrc   # or restart your terminal
+curl -fsSL https://raw.githubusercontent.com/dronaprod/jarvis-graphify/main/install.sh | bash
+source ~/.zshrc
 ```
 
-### 2 · Configure your LLM
-
-Run this once per project (or once in your home folder for global config):
+### 2 · Create config in your project
 
 ```bash
 cd /path/to/your-project
 jarvis-graphify setup
 ```
 
-This creates `jarvis-graphify-in/settings.json`. Edit it:
+This creates `jarvis-graphify-in/settings.json`. Edit it to set your LLM backend (see below).
 
-**Option A — Ollama (local, no API key needed)**
+### 3 · Run
 
 ```bash
-brew install ollama          # macOS
+jarvis-graphify .
+open jarvis-graphify-out/graph.html     # macOS
+xdg-open jarvis-graphify-out/graph.html # Linux
+```
+
+---
+
+## LLM backends
+
+Set `"backend"` in `jarvis-graphify-in/settings.json` to one of: `ollama` · `litellm` · `bedrock`
+
+---
+
+### Option A — Ollama (local, no API key, fully offline)
+
+Ollama runs models locally on your machine. Supports **any model available via Ollama** —
+qwen3, llama3, mistral, phi3, gemma2, deepseek, and more.
+
+```bash
+# Install Ollama (macOS)
+brew install ollama
+
+# Pull a model and start the server
 ollama pull qwen3:4b
 ollama serve
 ```
@@ -90,7 +113,24 @@ ollama serve
 }
 ```
 
-**Option B — LiteLLM / any OpenAI-compatible API**
+> List available models: `ollama list`  
+> Hosted Ollama server with TLS? Add `"ssl_verify": false` for self-signed certs.
+
+---
+
+### Option B — LiteLLM / OpenAI-compatible APIs
+
+Works with **any endpoint that speaks OpenAI's `/chat/completions` format**:
+
+| Platform | Notes |
+|----------|-------|
+| **LiteLLM proxy** | Self-hosted unified gateway to 100+ providers |
+| **vLLM** | Self-hosted high-throughput inference server |
+| **TensorRT-LLM** | NVIDIA GPU-optimised inference |
+| **Custom Python** | Any FastAPI/Flask server with OpenAI-style API |
+| **OpenRouter** | `https://openrouter.ai/api/v1` — 100+ models, one key |
+| **Azure OpenAI** | Your Azure deployment endpoint |
+| **Groq, Together AI, Anyscale** | Drop in their base_url + api_key |
 
 ```json
 {
@@ -106,44 +146,105 @@ ollama serve
 }
 ```
 
-> Set `"ssl_verify": false` for corporate / self-signed certificates.
-
-### 3 · Run
-
+**Or read the key from an environment variable** (keeps secrets out of the file):
+```json
+{
+  "llm": {
+    "backend": "litellm",
+    "litellm": {
+      "base_url": "https://openrouter.ai/api/v1",
+      "model": "anthropic/claude-3-haiku",
+      "api_key_env": "OPENROUTER_API_KEY"
+    }
+  }
+}
+```
 ```bash
-cd /path/to/your-project
-jarvis-graphify .
+export OPENROUTER_API_KEY="sk-or-..."
 ```
 
-Open the output:
+> `"ssl_verify": false` — use for corporate/self-signed certificates.
 
-```bash
-open jarvis-graphify-out/graph.html        # macOS
-xdg-open jarvis-graphify-out/graph.html   # Linux
+---
+
+### Option C — AWS Bedrock
+
+Access Claude, Llama, Mistral, Titan and other foundation models via **AWS managed infrastructure**.
+No model hosting needed — pay per token.
+
+**Available models (examples):**
+
+| Model | model_id |
+|-------|---------|
+| Claude 3.5 Haiku | `anthropic.claude-3-5-haiku-20241022-v1:0` |
+| Claude 3.5 Sonnet | `anthropic.claude-3-5-sonnet-20241022-v2:0` |
+| Llama 3.3 70B | `meta.llama3-3-70b-instruct-v1:0` |
+| Mistral Large | `mistral.mistral-large-2402-v1:0` |
+| Amazon Titan Premier | `amazon.titan-text-premier-v1:0` |
+
+```json
+{
+  "llm": {
+    "backend": "bedrock",
+    "bedrock": {
+      "region": "us-east-1",
+      "model_id": "anthropic.claude-3-5-haiku-20241022-v1:0",
+      "aws_access_key_id": "AKIAIOSFODNN7EXAMPLE",
+      "aws_secret_access_key": "wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY"
+    }
+  }
+}
 ```
+
+**Or use environment variables (recommended — no keys in files):**
+```bash
+export AWS_ACCESS_KEY_ID=AKIAIOSFODNN7EXAMPLE
+export AWS_SECRET_ACCESS_KEY=wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY
+export AWS_DEFAULT_REGION=us-east-1
+```
+```json
+{
+  "llm": {
+    "backend": "bedrock",
+    "bedrock": {
+      "region": "us-east-1",
+      "model_id": "anthropic.claude-3-5-haiku-20241022-v1:0"
+    }
+  }
+}
+```
+
+**Credential resolution order:**
+1. Explicit keys in `settings.json`
+2. `AWS_ACCESS_KEY_ID` / `AWS_SECRET_ACCESS_KEY` / `AWS_SESSION_TOKEN` env vars
+3. `~/.aws/credentials` profile (`aws configure`)
+4. IAM role attached to EC2 / ECS / Lambda (no config needed)
+
+**Install boto3** (required for Bedrock, not bundled):
+```bash
+pip install boto3
+# or inside the jarvis-graphify venv:
+~/.jarvis-graphify/venv/bin/pip install boto3
+```
+
+> Enable the model in your AWS account first:  
+> AWS Console → Bedrock → Model access → Request access
 
 ---
 
 ## All commands
 
 ```bash
-# Scan (default)
 jarvis-graphify .                        # full scan — current directory
-jarvis-graphify /path/to/project         # full scan — any directory
+jarvis-graphify /path/to/project         # scan any directory
 jarvis-graphify . --no-enrich            # structure + sensitive detection only (no LLM)
 jarvis-graphify . --out /tmp/my-graph    # custom output directory
-jarvis-graphify . -v                     # verbose — show each node being enriched
+jarvis-graphify . -v                     # verbose — show each node as enriched
 
-# Subcommand form (identical)
-jarvis-graphify scan .
-jarvis-graphify scan /path/to/project --no-enrich -v
-
-# Setup
+jarvis-graphify scan .                   # explicit subcommand form
 jarvis-graphify setup                    # create config in current directory
-jarvis-graphify setup /path/to/project   # create config elsewhere
 jarvis-graphify setup --force            # overwrite existing config
 
-# Info
 jarvis-graphify --version
 jarvis-graphify --help
 ```
@@ -156,15 +257,14 @@ Open `jarvis-graphify-out/graph.html` in any browser — no internet required.
 
 | Action | Result |
 |--------|--------|
-| **Click a node** | See its WHAT / WHY / IMPACT / EXTEND in the sidebar |
-| **Click a library node** | See WHAT / WHY / IMPACT / DECAY / VULNERABILITIES |
-| **Click a 🔴 red node** | See the sensitive data findings (category + line number) |
-| **Entry point chips ⭐** | Jump directly to any detected entry point |
-| **Next nodes panel** | All direct connections from the current node — click any to traverse |
-| **Breadcrumb trail** | Track and navigate your traversal path |
-| **Search box** | Type any name to find and highlight a node |
-| Scroll | Zoom |
-| Drag | Pan |
+| **Click a node** | WHAT / WHY / IMPACT / EXTEND in the sidebar |
+| **Click a library** | WHAT / WHY / IMPACT / DECAY / VULNERABILITIES |
+| **Click a 🔴 red node** | Sensitive findings (category + line number) |
+| **Entry point chips ⭐** | Jump to any entry point |
+| **Next nodes panel** | All outgoing connections — click to traverse |
+| **Breadcrumb trail** | Navigate back through your path |
+| **Search box** | Find and highlight any node |
+| Scroll / Drag | Zoom / Pan |
 
 ### Node colours
 
@@ -176,61 +276,7 @@ Open `jarvis-graphify-out/graph.html` in any browser — no internet required.
 | 🟢 Green dot | Function |
 | 🩵 Teal dot | Method |
 | 🔴 Red diamond | Library / import |
-| 🔴 Red (any shape) | Sensitive file — hardcoded credentials / PII / secrets detected |
-
----
-
-## Windows
-
-Open **PowerShell** and run:
-
-```powershell
-# Download the installer
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/dronaprod/jarvis_graphify/main/release/install.ps1" -OutFile install.ps1
-
-# If prompted about execution policy:
-Set-ExecutionPolicy -Scope CurrentUser -ExecutionPolicy RemoteSigned
-
-# User install (no admin needed)
-.\install.ps1
-
-# System-wide install (requires running as Administrator)
-.\install.ps1 -Global
-```
-
-Close and reopen PowerShell after install, then verify:
-
-```powershell
-jarvis-graphify --version
-```
-
----
-
-## Updating
-
-After pulling new code, rebuild and reinstall:
-
-```bash
-# macOS / Linux
-cd /path/to/jarvis_graphify          # repo root
-git pull
-bash release/build_release.sh        # rebuilds the wheel in release/dist/
-bash release/install.sh              # reinstalls from the new wheel
-```
-
-```powershell
-# Windows
-cd C:\path\to\jarvis_graphify
-git pull
-.\release\build_release.ps1
-.\release\install.ps1
-```
-
-Or, if you're always on the latest release, just re-run the one-liner:
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/dronaprod/jarvis_graphify/main/release/install.sh | bash
-```
+| 🔴 Red (any shape) | Sensitive file — credentials / PII / secrets detected |
 
 ---
 
@@ -242,17 +288,25 @@ export PATH="$HOME/.local/bin:$PATH"
 echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
 ```
 
-**`No LLM config found`**
-Run `jarvis-graphify setup` in your project, then edit `jarvis-graphify-in/settings.json`.
+**`No LLM config found`**  
+Run `jarvis-graphify setup`, then edit `jarvis-graphify-in/settings.json`.
 
-**`SSL: CERTIFICATE_VERIFY_FAILED`**
-Set `"ssl_verify": false` under the `litellm` block in your `settings.json`.
+**`SSL: CERTIFICATE_VERIFY_FAILED`**  
+Add `"ssl_verify": false` to the `ollama` or `litellm` block.
 
-**`Connection refused`**
-Your Ollama server isn't running. Start it: `ollama serve`.
+**`Connection refused` (Ollama)**  
+Start the server: `ollama serve`
 
-**LLM returns empty responses**
-Model is overloaded or rate-limited. Run `jarvis-graphify . -v` to see which nodes fail, or switch to a smaller/faster model.
+**`boto3 is required for AWS Bedrock`**  
+```bash
+~/.jarvis-graphify/venv/bin/pip install boto3
+```
+
+**`Could not connect to the endpoint URL` (Bedrock)**  
+Check your `region` and that the model is enabled in AWS Console → Bedrock → Model access.
+
+**LLM returns empty responses**  
+Run `jarvis-graphify . -v` to see which nodes fail. Try a smaller/faster model or check rate limits.
 
 ---
 
@@ -267,14 +321,13 @@ enricher.py    → sends each node to your LLM for a structured summary
                  code nodes:    WHAT / WHY / IMPACT / EXTEND
                  library nodes: WHAT / WHY / IMPACT / DECAY / VULNERABILITIES
 
-graph_builder  → assembles nodes + edges, computes BFS traversal paths
-                 from each entry point
+graph_builder  → assembles nodes + edges, BFS traversal from each entry point
 
-renderer.py    → writes graph.html (vis.js), graph.json, graph_understanding.md
+renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 ```
 
 ---
 
 ## License
 
-MIT — see [LICENSE](jarvis_graphify/LICENSE)
+MIT

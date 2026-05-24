@@ -1,4 +1,4 @@
-"""LLM backend caller — supports ollama and litellm (OpenAI-compat)."""
+"""LLM backend caller — supports ollama, litellm, and bedrock."""
 from __future__ import annotations
 import json
 import os
@@ -20,20 +20,35 @@ def _make_ssl_context(verify: bool) -> ssl.SSLContext | None:
 def call_llm(config: dict, prompt: str, system: str = "") -> str:
     """Call the configured LLM backend and return the response text.
 
-    config is the parsed cursor_gate_config.json dict.
-    Set  "ssl_verify": false  in the backend block to skip cert verification
-    (useful for corporate/self-signed endpoints).
+    Supported backends:
+      ollama   — local or self-hosted Ollama server
+      litellm  — LiteLLM proxy, vLLM, TensorRT-LLM, OpenRouter, any OpenAI-compatible API
+      bedrock  — AWS Bedrock (Claude, Llama, Mistral, etc.)
     """
     backend = config.get("backend", "ollama")
     if backend == "ollama":
         return _call_ollama(config["ollama"], prompt, system)
     elif backend == "litellm":
         return _call_litellm(config["litellm"], prompt, system)
+    elif backend == "bedrock":
+        return _call_bedrock(config["bedrock"], prompt, system)
     else:
-        raise ValueError(f"Unknown backend: {backend!r}. Supported: ollama, litellm")
+        raise ValueError(
+            f"Unknown backend: {backend!r}. Supported: ollama, litellm, bedrock"
+        )
 
+
+# ── Ollama ────────────────────────────────────────────────────────────────────
 
 def _call_ollama(cfg: dict, prompt: str, system: str) -> str:
+    """Call a local or self-hosted Ollama server.
+
+    Supports any model served by Ollama (qwen, llama, mistral, phi, gemma, etc.)
+    Config keys:
+      base_url   — Ollama server URL (default: http://127.0.0.1:11434)
+      model      — model name as shown in `ollama list`
+      ssl_verify — set false for self-signed TLS certs (default: true)
+    """
     base_url = cfg.get("base_url", "http://127.0.0.1:11434").rstrip("/")
     model = cfg["model"]
     ssl_ctx = _make_ssl_context(cfg.get("ssl_verify", True))
@@ -58,7 +73,25 @@ def _call_ollama(cfg: dict, prompt: str, system: str) -> str:
     return data.get("message", {}).get("content", "").strip()
 
 
+# ── LiteLLM / OpenAI-compatible ───────────────────────────────────────────────
+
 def _call_litellm(cfg: dict, prompt: str, system: str) -> str:
+    """Call any OpenAI-compatible API endpoint.
+
+    Works with:
+      - LiteLLM proxy server (self-hosted unified gateway)
+      - Self-hosted models via vLLM, TensorRT-LLM, or custom Python OpenAI-style APIs
+      - OpenRouter (https://openrouter.ai) — access 100+ models via one API
+      - Azure OpenAI, OpenAI, Groq, Together AI, Anyscale, etc.
+      - Any server that implements the /chat/completions endpoint
+
+    Config keys:
+      base_url    — API base URL (e.g. http://localhost:8000 or https://openrouter.ai/api/v1)
+      model       — model name as accepted by the endpoint
+      api_key     — API key / bearer token (or set via api_key_env)
+      api_key_env — env var name to read the key from (e.g. "OPENROUTER_API_KEY")
+      ssl_verify  — set false for self-signed/corporate TLS certs (default: true)
+    """
     base_url = cfg.get("base_url", "").rstrip("/")
     model = cfg["model"]
     ssl_ctx = _make_ssl_context(cfg.get("ssl_verify", True))
@@ -92,3 +125,71 @@ def _call_litellm(cfg: dict, prompt: str, system: str) -> str:
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"LLM returned non-JSON: {raw[:200].decode(errors='replace')}") from exc
     return data["choices"][0]["message"]["content"].strip()
+
+
+# ── AWS Bedrock ───────────────────────────────────────────────────────────────
+
+def _call_bedrock(cfg: dict, prompt: str, system: str) -> str:
+    """Call AWS Bedrock using the Converse API.
+
+    Supports any foundation model available on Bedrock:
+      Anthropic Claude  — anthropic.claude-3-5-haiku-20241022-v1:0
+      Meta Llama        — meta.llama3-3-70b-instruct-v1:0
+      Mistral           — mistral.mistral-large-2402-v1:0
+      Amazon Titan      — amazon.titan-text-premier-v1:0
+      Cohere Command    — cohere.command-r-plus-v1:0
+      AI21 Jamba        — ai21.jamba-1-5-large-v1:0
+
+    Credentials (in priority order):
+      1. Explicit keys in settings.json  (aws_access_key_id / aws_secret_access_key)
+      2. Environment variables           AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_SESSION_TOKEN
+      3. AWS profile / ~/.aws/credentials (boto3 default credential chain)
+      4. IAM role attached to EC2 / ECS / Lambda (no keys needed)
+
+    Config keys:
+      model_id              — Bedrock model ID (required)
+      region                — AWS region (default: us-east-1)
+      aws_access_key_id     — optional; falls back to env/profile/role
+      aws_secret_access_key — optional; falls back to env/profile/role
+      aws_session_token     — optional; for temporary STS credentials
+    """
+    try:
+        import boto3
+    except ImportError:
+        raise RuntimeError(
+            "boto3 is required for AWS Bedrock.\n"
+            "Install it:  pip install boto3\n"
+            "Or add to your venv:  pip install 'jarvis-graphify[bedrock]'"
+        )
+
+    region   = cfg.get("region") or os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
+    model_id = cfg["model_id"]
+
+    # Explicit credentials in config override env/profile chain
+    kwargs: dict = {"region_name": region}
+    if cfg.get("aws_access_key_id"):
+        kwargs["aws_access_key_id"]     = cfg["aws_access_key_id"]
+        kwargs["aws_secret_access_key"] = cfg["aws_secret_access_key"]
+        if cfg.get("aws_session_token"):
+            kwargs["aws_session_token"] = cfg["aws_session_token"]
+
+    client = boto3.client("bedrock-runtime", **kwargs)
+
+    # Build Converse API request (unified format across all Bedrock models)
+    converse_kwargs: dict = {
+        "modelId": model_id,
+        "messages": [{"role": "user", "content": [{"text": prompt}]}],
+        "inferenceConfig": {"maxTokens": 1024},
+    }
+    if system:
+        converse_kwargs["system"] = [{"text": system}]
+
+    try:
+        resp = client.converse(**converse_kwargs)
+    except Exception as exc:
+        raise RuntimeError(f"Bedrock call failed: {exc}") from exc
+
+    content = resp.get("output", {}).get("message", {}).get("content", [])
+    if not content:
+        raise RuntimeError("Bedrock returned an empty response — check model_id and region")
+    return content[0].get("text", "").strip()
