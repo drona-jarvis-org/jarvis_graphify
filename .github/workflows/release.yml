@@ -52,7 +52,6 @@ jobs:
             --onefile `
             --name "${{ matrix.asset_name }}" `
             --distpath dist `
-            --specpath $env:TEMP `
             jarvis_graphify\jarvis_graphify\__main__.py
 
       - name: Upload artifact
