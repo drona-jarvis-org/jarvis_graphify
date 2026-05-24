@@ -12,7 +12,7 @@
 set -e
 
 TOOL="jarvis-graphify"
-VERSION="1.0.0"
+VERSION="1.1.0"
 VENV_DIR="$HOME/.jarvis-graphify/venv"
 GLOBAL_BIN="/usr/local/bin/$TOOL"
 USER_BIN="$HOME/.local/bin/$TOOL"

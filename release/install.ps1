@@ -14,7 +14,7 @@ param(
 )
 
 $Tool       = "jarvis-graphify"
-$Version    = "1.0.0"
+$Version    = "1.1.0"
 $ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $VenvDir    = "$env:USERPROFILE\.jarvis-graphify\venv"
 $UserBin    = "$env:USERPROFILE\.local\bin"
