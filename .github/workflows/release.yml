@@ -1,0 +1,113 @@
+name: Build & Publish Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+jobs:
+  build:
+    name: Build — ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: macos-14          # Apple Silicon (arm64)
+            asset_name: jarvis-graphify-macos-arm64
+          - os: macos-13          # Intel (x86_64)
+            asset_name: jarvis-graphify-macos-x86_64
+          - os: ubuntu-22.04
+            asset_name: jarvis-graphify-linux-x86_64
+          - os: windows-latest
+            asset_name: jarvis-graphify-windows-x86_64
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install dependencies
+        run: |
+          pip install pyinstaller
+          pip install -r jarvis_graphify/requirements.txt
+
+      - name: Build executable (macOS / Linux)
+        if: runner.os != 'Windows'
+        run: |
+          pyinstaller \
+            --onefile \
+            --name "${{ matrix.asset_name }}" \
+            --distpath dist \
+            --specpath /tmp \
+            jarvis_graphify/jarvis_graphify/__main__.py
+
+      - name: Build executable (Windows)
+        if: runner.os == 'Windows'
+        run: |
+          pyinstaller `
+            --onefile `
+            --name "${{ matrix.asset_name }}" `
+            --distpath dist `
+            --specpath $env:TEMP `
+            jarvis_graphify\jarvis_graphify\__main__.py
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.asset_name }}
+          path: dist/${{ matrix.asset_name }}${{ runner.os == 'Windows' && '.exe' || '' }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish to public repo
+    needs: build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+
+      - name: List artifacts
+        run: find artifacts -type f | sort
+
+      - name: Get version from tag
+        id: version
+        run: echo "VERSION=${GITHUB_REF_NAME}" >> $GITHUB_OUTPUT
+
+      - name: Create release on public repo and upload binaries
+        env:
+          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+        run: |
+          VERSION="${{ steps.version.outputs.VERSION }}"
+
+          # Delete existing release if it exists (idempotent re-runs)
+          gh release delete "$VERSION" \
+            --repo dronaprod/jarvis-graphify \
+            --yes 2>/dev/null || true
+
+          # Create release with notes
+          gh release create "$VERSION" \
+            --repo dronaprod/jarvis-graphify \
+            --title "$VERSION" \
+            --notes "## Install — one command
+
+          \`\`\`bash
+          curl -fsSL https://raw.githubusercontent.com/dronaprod/jarvis-graphify/main/install.sh | bash
+          \`\`\`
+
+          **Windows (PowerShell):**
+          \`\`\`powershell
+          Invoke-WebRequest -Uri \"https://raw.githubusercontent.com/dronaprod/jarvis-graphify/main/install.ps1\" -OutFile install.ps1; .\\install.ps1
+          \`\`\`
+
+          See the [full README](https://github.com/dronaprod/jarvis-graphify#readme) for setup, usage, and all commands." \
+            artifacts/jarvis-graphify-macos-arm64/jarvis-graphify-macos-arm64 \
+            artifacts/jarvis-graphify-macos-x86_64/jarvis-graphify-macos-x86_64 \
+            artifacts/jarvis-graphify-linux-x86_64/jarvis-graphify-linux-x86_64 \
+            "artifacts/jarvis-graphify-windows-x86_64/jarvis-graphify-windows-x86_64.exe"
