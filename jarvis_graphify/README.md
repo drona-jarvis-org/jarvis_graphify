@@ -79,7 +79,7 @@ python3 --version
 
 **Step 1 — Clone or download the project**
 ```bash
-git clone https://github.com/dronaprod/jarvis_graphify.git
+git clone https://github.com/drona-jarvis-org/jarvis_graphify.git
 cd jarvis_graphify/jarvis_graphify
 ```
 

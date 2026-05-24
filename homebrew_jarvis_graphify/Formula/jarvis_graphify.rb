@@ -2,15 +2,15 @@ require "fileutils"
 
 class JarvisGraphify < Formula
   desc "Enriched code knowledge graph generator — working summaries per node + library vulnerability analysis"
-  homepage "https://github.com/dronaprod/jarvis_graphify"
+  homepage "https://github.com/drona-jarvis-org/jarvis_graphify"
   version "1.0.0"
   license "MIT"
 
   if Hardware::CPU.arm?
-    url "https://github.com/dronaprod/jarvis_graphify/releases/download/v1.0.0/jarvis-graphify-macos-arm64.tar.gz"
+    url "https://github.com/drona-jarvis-org/jarvis_graphify/releases/download/v1.0.0/jarvis-graphify-macos-arm64.tar.gz"
     sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   else
-    url "https://github.com/dronaprod/jarvis_graphify/releases/download/v1.0.0/jarvis-graphify-macos-x86_64.tar.gz"
+    url "https://github.com/drona-jarvis-org/jarvis_graphify/releases/download/v1.0.0/jarvis-graphify-macos-x86_64.tar.gz"
     sha256 "0000000000000000000000000000000000000000000000000000000000000000"
   end
 
@@ -66,7 +66,7 @@ class JarvisGraphify < Formula
         graph_understanding.md — full text report
 
       Full documentation:
-        https://github.com/dronaprod/jarvis_graphify#readme
+        https://github.com/drona-jarvis-org/jarvis_graphify#readme
 
       License: MIT
     EOS
