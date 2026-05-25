@@ -10,6 +10,7 @@ from .scanner import scan_directory
 from .enricher import enrich_nodes
 from .graph_builder import build_graph
 from .renderer import write_graph_json, write_graph_html, write_graph_understanding
+from .integrator import run_integrate
 
 OUT_DIR = "jarvis-graphify-out"
 
@@ -31,6 +32,37 @@ def _cmd_setup(args) -> int:
         print(f"Config already exists: {exc}")
         print("Use --force to overwrite:  jarvis-graphify setup --force")
         return 1
+    return 0
+
+
+def _cmd_integrate(args) -> int:
+    """Create/update IDE rules that deep-integrate graph outputs into Cursor, Claude Code, Codex."""
+    root = Path(args.path).resolve()
+    if not root.is_dir():
+        print(f"error: {root} is not a directory", file=sys.stderr)
+        return 1
+
+    results = run_integrate(
+        project_root=root,
+        cursor=getattr(args, "cursor", False),
+        claude=getattr(args, "claude", False),
+        codex=getattr(args, "codex", False),
+    )
+
+    print(f"jarvis-graphify {__version__}  integrate")
+    print(f"  project: {root}\n")
+    labels = {"cursor": "Cursor (.cursor/rules/jarvis-graphify.mdc)",
+              "claude": "Claude Code (CLAUDE.md)",
+              "codex":  "Codex / OpenAI Agents (AGENTS.md)"}
+    for tool, path in results:
+        print(f"  ✓ {labels.get(tool, tool)}")
+        print(f"    → {path}")
+    print()
+    print("Each AI tool will now always consult the jarvis-graphify knowledge graph")
+    print("before reading raw source — lower token cost, richer project context.")
+    print()
+    print("Regenerate graph then re-run integrate after code changes:")
+    print("  jarvis-graphify .  &&  jarvis-graphify integrate")
     return 0
 
 
@@ -127,9 +159,30 @@ def main(argv: list[str] | None = None) -> int:
     p_scan = sub.add_parser("scan", help="Scan and analyse a codebase (default command)")
     _add_scan_args(p_scan)
 
+    # ── integrate ────────────────────────────────────────────────────────────
+    p_integrate = sub.add_parser(
+        "integrate",
+        help="Create IDE rules so Cursor / Claude Code / Codex always use the knowledge graph",
+    )
+    p_integrate.add_argument(
+        "path", nargs="?", default=".", help="Project directory (default: .)"
+    )
+    p_integrate.add_argument(
+        "--cursor", action="store_true",
+        help="Create .cursor/rules/jarvis-graphify.mdc (Cursor)",
+    )
+    p_integrate.add_argument(
+        "--claude", action="store_true",
+        help="Append/update jarvis-graphify section in CLAUDE.md (Claude Code)",
+    )
+    p_integrate.add_argument(
+        "--codex", action="store_true",
+        help="Create/update AGENTS.md (OpenAI Codex / Agents SDK)",
+    )
+
     # If the first meaningful argument isn't a known subcommand, default to "scan"
     # But let top-level flags (--version, --help) pass through to the main parser first.
-    _SUBCOMMANDS = {"setup", "scan"}
+    _SUBCOMMANDS = {"setup", "scan", "integrate"}
     _TOP_FLAGS   = {"--version", "--help", "-h"}
     argv_list = list(argv) if argv is not None else sys.argv[1:]
     first = next((a for a in argv_list if not a.startswith("-")), None)
@@ -147,6 +200,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_setup(args)
     if args.command == "scan":
         return _cmd_scan(args)
+    if args.command == "integrate":
+        return _cmd_integrate(args)
 
     parser.print_help()
     return 0

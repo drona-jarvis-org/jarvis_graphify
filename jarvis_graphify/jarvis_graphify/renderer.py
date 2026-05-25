@@ -24,52 +24,86 @@ _HTML = """\
 <style>
 * {{ box-sizing: border-box; margin: 0; padding: 0; }}
 body {{ background: #0b0b15; color: #e0e0e0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; height: 100vh; overflow: hidden; }}
-#graph {{ flex: 1; }}
+#graph {{ flex: 1; min-width: 0; }}
 
-/* ── Sidebar ── */
-#sidebar {{ width: 350px; background: #13131f; border-left: 1px solid #252540; display: flex; flex-direction: column; overflow: hidden; }}
+/* ══ Sidebar shell ══ */
+#sidebar {{
+  width: 360px; flex-shrink: 0;
+  background: #13131f; border-left: 1px solid #252540;
+  display: flex; flex-direction: column;
+  height: 100vh; overflow: hidden;
+}}
 
-/* search */
-#search-wrap {{ padding: 10px 12px; border-bottom: 1px solid #252540; flex-shrink: 0; }}
+/* ── Search ── */
+#search-wrap {{ padding: 10px 12px; border-bottom: 1px solid #252540; flex-shrink: 0; position: relative; z-index: 10; }}
 #search {{ width: 100%; background: #0b0b15; border: 1px solid #333355; color: #e0e0e0; padding: 7px 10px; border-radius: 6px; font-size: 13px; outline: none; }}
 #search:focus {{ border-color: #4E79A7; }}
-#search-results {{ max-height: 120px; overflow-y: auto; padding: 4px 12px; border-bottom: 1px solid #252540; display: none; }}
-.search-item {{ padding: 4px 6px; cursor: pointer; border-radius: 4px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-.search-item:hover {{ background: #1e1e35; }}
+#search-results {{ position: absolute; left: 12px; right: 12px; top: 44px; max-height: 200px; overflow-y: auto; background: #1a1a2e; border: 1px solid #333355; border-radius: 6px; display: none; z-index: 100; box-shadow: 0 8px 24px #00000088; }}
+.search-item {{ padding: 6px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid #252540; }}
+.search-item:last-child {{ border-bottom: none; }}
+.search-item:hover {{ background: #252545; }}
 
-/* entry points */
-#ep-panel {{ border-bottom: 1px solid #252540; padding: 8px 12px; flex-shrink: 0; }}
-#ep-panel h3 {{ font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 6px; }}
-.ep-chip {{ display: inline-flex; align-items: center; gap: 4px; background: #2a2200; border: 1px solid #FFD700; color: #FFD700; padding: 3px 8px; border-radius: 10px; font-size: 11px; margin: 2px 3px 2px 0; cursor: pointer; }}
+/* ── Collapsible panel ── */
+.cpanel {{ border-bottom: 1px solid #252540; flex-shrink: 0; }}
+.cpanel-header {{
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 7px 12px; cursor: pointer; user-select: none;
+  transition: background 0.15s;
+}}
+.cpanel-header:hover {{ background: #1a1a2e; }}
+.cpanel-title {{ display: flex; align-items: center; gap: 7px; }}
+.cpanel-title h3 {{ font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.07em; }}
+.cpanel-count {{ font-size: 10px; color: #777; background: #252540; padding: 1px 7px; border-radius: 8px; }}
+.cpanel-count.warn {{ background: #2a0000; color: #cc5555; border: 1px solid #552222; }}
+.cpanel-toggle {{ color: #444; font-size: 11px; transition: transform 0.2s; }}
+.cpanel-toggle.open {{ transform: rotate(180deg); }}
+.cpanel-body {{ overflow-y: auto; padding: 4px 12px 8px; max-height: 120px; }}
+.cpanel-body.collapsed {{ display: none; }}
+
+/* ── Entry point chips ── */
+.ep-chip {{
+  display: inline-flex; align-items: center; gap: 4px;
+  background: #2a2200; border: 1px solid #FFD700; color: #FFD700;
+  padding: 3px 8px; border-radius: 10px; font-size: 11px;
+  margin: 2px 3px 2px 0; cursor: pointer; white-space: nowrap;
+}}
 .ep-chip:hover {{ background: #3a3000; }}
-.ep-type {{ font-size: 10px; color: #aa9900; text-transform: uppercase; }}
+.ep-chip.active {{ background: #4a4000; box-shadow: 0 0 0 1px #FFD700; }}
+.ep-type {{ font-size: 9px; color: #aa9900; text-transform: uppercase; }}
 
-/* sensitive files */
-#sensitive-panel {{ border-bottom: 1px solid #252540; padding: 8px 12px; flex-shrink: 0; }}
-#sensitive-panel h3 {{ font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 6px; }}
-.sensitive-chip {{ display: inline-flex; align-items: center; gap: 4px; background: #2a0000; border: 1px solid #FF2222; color: #FF6666; padding: 3px 8px; border-radius: 10px; font-size: 11px; margin: 2px 3px 2px 0; cursor: pointer; }}
+/* ── Sensitive chips ── */
+.sensitive-chip {{
+  display: inline-flex; align-items: center; gap: 4px;
+  background: #2a0000; border: 1px solid #FF2222; color: #FF6666;
+  padding: 3px 8px; border-radius: 10px; font-size: 11px;
+  margin: 2px 3px 2px 0; cursor: pointer; white-space: nowrap;
+}}
 .sensitive-chip:hover {{ background: #3a0000; }}
-/* sensitive findings in info panel */
-.sensitive-block {{ background: #1a0000; border: 1px solid #552222; border-radius: 5px; padding: 8px 10px; margin-bottom: 10px; }}
-.sensitive-block-title {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; color: #FF4444; }}
-.finding-row {{ display: flex; justify-content: space-between; align-items: center; font-size: 11px; padding: 3px 0; border-bottom: 1px solid #2a0a0a; }}
-.finding-row:last-child {{ border-bottom: none; }}
-.finding-cat {{ color: #cc8888; }}
-.finding-line {{ color: #554444; font-size: 10px; }}
 
-/* scrollable main area */
-#main-scroll {{ flex: 1; overflow-y: auto; display: flex; flex-direction: column; }}
+/* ══ Tabs ══ */
+#tabs {{ display: flex; border-bottom: 1px solid #252540; flex-shrink: 0; }}
+.tab {{
+  flex: 1; padding: 8px 0; font-size: 11px; text-align: center;
+  color: #555; cursor: pointer; border-bottom: 2px solid transparent;
+  text-transform: uppercase; letter-spacing: 0.06em; transition: color 0.15s;
+  user-select: none;
+}}
+.tab:hover {{ color: #aaa; }}
+.tab.active {{ color: #e0e0e0; border-bottom-color: #4E79A7; }}
 
-/* node detail */
-#info-panel {{ padding: 12px; border-bottom: 1px solid #252540; }}
-#info-panel h3 {{ font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 10px; }}
+/* ══ Main scroll area ══ */
+#main-scroll {{ flex: 1; overflow-y: auto; min-height: 0; }}
+
+/* ── Tab panes ── */
+.tab-pane {{ display: none; padding: 12px; }}
+.tab-pane.active {{ display: block; }}
+
+/* ── Node details ── */
 .kind-row {{ display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }}
 .kind-badge {{ padding: 2px 9px; border-radius: 10px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }}
 .ep-star {{ color: #FFD700; font-size: 13px; }}
-.meta-row {{ font-size: 12px; color: #999; margin-bottom: 6px; }}
-.meta-row b {{ color: #ccc; }}
-
-/* summary sections */
+.meta-row {{ font-size: 12px; color: #888; margin-bottom: 5px; line-height: 1.4; word-break: break-all; }}
+.meta-row b {{ color: #bbb; }}
 .section {{ margin-bottom: 9px; }}
 .section-label {{ font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 3px; }}
 .section-body {{ font-size: 12px; line-height: 1.65; color: #ccc; background: #0f0f1e; border-left: 3px solid #333; padding: 6px 9px; border-radius: 0 4px 4px 0; white-space: pre-wrap; }}
@@ -82,85 +116,185 @@ body {{ background: #0b0b15; color: #e0e0e0; font-family: -apple-system, BlinkMa
 .section-plain  .section-body  {{ border-color: #333; }}
 .no-summary {{ color: #555; font-style: italic; font-size: 12px; margin-top: 6px; }}
 .enrich-err {{ color: #774444; font-size: 11px; margin-top: 6px; font-style: italic; background: #1a0a0a; border-left: 3px solid #553333; padding: 5px 8px; border-radius: 0 4px 4px 0; }}
+.sensitive-block {{ background: #1a0000; border: 1px solid #552222; border-radius: 5px; padding: 8px 10px; margin-bottom: 10px; }}
+.sensitive-block-title {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; color: #FF4444; }}
+.finding-row {{ display: flex; justify-content: space-between; align-items: center; font-size: 11px; padding: 3px 0; border-bottom: 1px solid #2a0a0a; }}
+.finding-row:last-child {{ border-bottom: none; }}
+.finding-cat {{ color: #cc8888; }}
+.finding-line {{ color: #554444; font-size: 10px; }}
 
-/* ── Traversal / next-nodes panel ── */
-#traversal-panel {{ padding: 10px 12px; border-bottom: 1px solid #252540; }}
-#traversal-panel h3 {{ font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 8px; }}
-
-/* breadcrumb trail */
-#breadcrumb {{ display: flex; flex-wrap: wrap; align-items: center; gap: 3px; margin-bottom: 10px; min-height: 20px; }}
-.crumb {{ font-size: 11px; color: #666; cursor: pointer; padding: 2px 6px; border-radius: 4px; white-space: nowrap; max-width: 120px; overflow: hidden; text-overflow: ellipsis; }}
-.crumb:hover {{ color: #aaa; background: #1e1e35; }}
-.crumb.current {{ color: #e0e0e0; background: #1e1e35; }}
-.crumb-sep {{ color: #333; font-size: 11px; }}
-
-/* next nodes heading */
-.next-heading {{ font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 5px; }}
-.next-nodes-wrap {{ display: flex; flex-direction: column; gap: 3px; }}
-.next-chip {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; padding: 5px 8px; border-radius: 5px; cursor: pointer; border: 1px solid #252540; background: #0f0f1e; font-size: 12px; }}
+/* ── Next-nodes (bottom of details tab) ── */
+.next-section-title {{ font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.07em; margin: 12px 0 6px; display: flex; align-items: center; gap: 6px; }}
+.next-section-title::before {{ content: ''; flex: 1; height: 1px; background: #252540; }}
+.next-chip {{
+  display: flex; align-items: center; gap: 6px;
+  padding: 5px 8px; border-radius: 5px; cursor: pointer;
+  border: 1px solid #252540; background: #0f0f1e; font-size: 12px; margin-bottom: 3px;
+}}
 .next-chip:hover {{ background: #1a1a30; border-color: #3a3a60; }}
+.next-chip-arrow {{ color: #333; font-size: 11px; flex-shrink: 0; }}
 .next-chip-label {{ flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ddd; }}
-.next-chip-kind {{ font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; padding: 1px 5px; border-radius: 8px; flex-shrink: 0; }}
-.next-chip-arrow {{ color: #444; font-size: 12px; flex-shrink: 0; }}
+.next-chip-kind {{ font-size: 10px; text-transform: uppercase; padding: 1px 5px; border-radius: 8px; flex-shrink: 0; }}
 .no-next {{ color: #444; font-size: 12px; font-style: italic; }}
 
-/* legend */
-#legend-wrap {{ padding: 10px 12px; border-top: 1px solid #252540; flex-shrink: 0; }}
-#legend-wrap h3 {{ font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.07em; margin-bottom: 6px; }}
-.legend-row {{ display: flex; align-items: center; gap: 7px; padding: 2px 0; font-size: 11px; color: #aaa; }}
-.legend-dot {{ width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; }}
-.legend-diamond {{ width: 10px; height: 10px; transform: rotate(45deg); flex-shrink: 0; }}
+/* ══ Flow tab ══ */
+#flow-context {{
+  background: #0f0f1e; border: 1px solid #252540; border-radius: 6px;
+  padding: 8px 10px; margin-bottom: 10px; font-size: 11px; color: #777;
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+}}
+#flow-context .fc-label {{ color: #555; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; }}
+#flow-context .fc-name {{ color: #FFD700; font-size: 11px; }}
+.flow-hint {{ color: #555; font-size: 12px; font-style: italic; text-align: center; padding: 20px 0; }}
 
-#stats {{ padding: 6px 12px; border-top: 1px solid #252540; font-size: 11px; color: #444; flex-shrink: 0; }}
+/* Flow steps */
+.flow-path {{ display: flex; flex-direction: column; }}
+.flow-step {{
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 6px 8px; border-radius: 5px; cursor: pointer;
+  border: 1px solid transparent; transition: background 0.12s; position: relative;
+}}
+.flow-step:hover {{ background: #1a1a2e; border-color: #252545; }}
+.flow-step.flow-active {{ background: #1a2030; border-color: #4E79A7; }}
+.flow-step.flow-exit {{ border-left: 2px solid #59A14F; }}
+
+/* connector line between steps */
+.flow-connector {{ width: 1px; height: 8px; background: #252540; margin: 0 0 0 19px; flex-shrink: 0; }}
+
+.flow-num {{
+  width: 22px; height: 22px; border-radius: 50%;
+  background: #1e1e35; border: 1px solid #333355;
+  font-size: 10px; color: #666; display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0; font-weight: 600;
+}}
+.flow-step.flow-active .flow-num {{ background: #1e304a; border-color: #4E79A7; color: #4E79A7; }}
+.flow-step.flow-exit .flow-num {{ background: #0f1e0f; border-color: #59A14F; color: #59A14F; }}
+.flow-step:first-child .flow-num {{ background: #2a2200; border-color: #FFD700; color: #FFD700; }}
+
+.flow-body {{ flex: 1; min-width: 0; }}
+.flow-label {{ font-size: 12px; color: #ddd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }}
+.flow-meta {{ display: flex; align-items: center; gap: 5px; margin-top: 2px; flex-wrap: wrap; }}
+.flow-kind {{ font-size: 10px; text-transform: uppercase; color: #666; }}
+.flow-badge {{
+  font-size: 9px; padding: 1px 5px; border-radius: 8px;
+  text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700;
+}}
+.badge-entry {{ background: #2a2200; color: #FFD700; border: 1px solid #FFD700; }}
+.badge-exit  {{ background: #0f2a0f; color: #59A14F; border: 1px solid #59A14F; }}
+.flow-more {{ color: #444; font-size: 11px; font-style: italic; text-align: center; padding: 8px 0; }}
+
+.flow-entry-select {{
+  display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px;
+}}
+.flow-ep-btn {{
+  display: inline-flex; align-items: center; gap: 4px;
+  background: #1e1e00; border: 1px solid #555500; color: #aa9900;
+  padding: 3px 8px; border-radius: 8px; font-size: 11px; cursor: pointer;
+}}
+.flow-ep-btn:hover {{ background: #2a2a00; border-color: #FFD700; color: #FFD700; }}
+
+/* ── Stats + Legend (fixed bottom) ── */
+#bottom-bar {{ flex-shrink: 0; border-top: 1px solid #252540; }}
+#legend-wrap {{ padding: 8px 12px; border-bottom: 1px solid #252540; }}
+#legend-toggle {{ font-size: 10px; color: #555; cursor: pointer; text-transform: uppercase; letter-spacing: 0.06em; display: flex; align-items: center; justify-content: space-between; }}
+#legend-toggle:hover {{ color: #888; }}
+#legend-body {{ display: none; margin-top: 6px; }}
+.legend-row {{ display: flex; align-items: center; gap: 7px; padding: 2px 0; font-size: 11px; color: #888; }}
+.legend-dot {{ width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }}
+.legend-diamond {{ width: 9px; height: 9px; transform: rotate(45deg); flex-shrink: 0; }}
+#stats {{ padding: 5px 12px; font-size: 10px; color: #3a3a5a; }}
 </style>
 </head>
 <body>
 <div id="graph"></div>
 <div id="sidebar">
 
+  <!-- Search -->
   <div id="search-wrap">
     <input id="search" type="text" placeholder="Search nodes…" autocomplete="off">
     <div id="search-results"></div>
   </div>
 
-  <div id="ep-panel">
-    <h3>⭐ Entry Points</h3>
-    <div id="ep-chips"></div>
+  <!-- Entry Points (collapsible) -->
+  <div class="cpanel" id="ep-panel">
+    <div class="cpanel-header" onclick="togglePanel('ep')">
+      <div class="cpanel-title">
+        <h3>⭐ Entry Points</h3>
+        <span class="cpanel-count" id="ep-count">0</span>
+      </div>
+      <span class="cpanel-toggle" id="ep-toggle">▼</span>
+    </div>
+    <div class="cpanel-body collapsed" id="ep-body">
+      <div id="ep-chips"></div>
+    </div>
   </div>
 
-  <div id="sensitive-panel">
-    <h3>🔴 Sensitive Files</h3>
-    <div id="sensitive-chips"></div>
+  <!-- Sensitive Files (collapsible) -->
+  <div class="cpanel" id="sensitive-panel">
+    <div class="cpanel-header" onclick="togglePanel('sensitive')">
+      <div class="cpanel-title">
+        <h3>🔴 Sensitive Files</h3>
+        <span class="cpanel-count" id="sensitive-count">0</span>
+      </div>
+      <span class="cpanel-toggle" id="sensitive-toggle">▼</span>
+    </div>
+    <div class="cpanel-body collapsed" id="sensitive-body">
+      <div id="sensitive-chips"></div>
+    </div>
   </div>
 
+  <!-- Tabs -->
+  <div id="tabs">
+    <div class="tab active" onclick="switchTab('details')" id="tab-details">Details</div>
+    <div class="tab" onclick="switchTab('flow')" id="tab-flow">⚡ Flow</div>
+  </div>
+
+  <!-- Scrollable main area -->
   <div id="main-scroll">
 
-    <div id="info-panel">
-      <h3>Node Details</h3>
-      <div id="info-content"><span class="no-summary">Click any node to see its working summary</span></div>
+    <!-- Details tab -->
+    <div class="tab-pane active" id="pane-details">
+      <div id="info-content">
+        <div class="no-summary">Click any node or ⭐ entry point to see its working summary</div>
+      </div>
+      <div id="next-nodes-wrap" style="display:none">
+        <div class="next-section-title">Calls / Connects to</div>
+        <div id="next-nodes-list"></div>
+      </div>
     </div>
 
-    <div id="traversal-panel">
-      <h3>⏭ Traversal</h3>
-      <div id="breadcrumb"></div>
-      <div class="next-heading">Next nodes from here</div>
-      <div id="next-nodes-list"><span class="no-next">Select a node to explore</span></div>
+    <!-- Flow tab -->
+    <div class="tab-pane" id="pane-flow">
+      <div id="flow-context" style="display:none"></div>
+      <div id="flow-content">
+        <div class="flow-hint">
+          Click an ⭐ entry point above to see the full execution flow from entry to exit
+        </div>
+      </div>
     </div>
 
   </div>
 
-  <div id="legend-wrap">
-    <h3>Legend</h3>
-    <div class="legend-row"><span style="font-size:13px">⭐</span> Entry point</div>
-    <div class="legend-row"><div class="legend-dot" style="background:#4E79A7"></div> File</div>
-    <div class="legend-row"><div class="legend-dot" style="background:#F28E2B"></div> Class</div>
-    <div class="legend-row"><div class="legend-dot" style="background:#59A14F"></div> Function</div>
-    <div class="legend-row"><div class="legend-dot" style="background:#76B7B2"></div> Method</div>
-    <div class="legend-row"><div class="legend-diamond" style="background:#E15759"></div> Library</div>
-    <div class="legend-row"><div class="legend-dot" style="background:#FF2222"></div> Highly Sensitive File</div>
+  <!-- Stats + legend fixed at bottom -->
+  <div id="bottom-bar">
+    <div id="legend-wrap">
+      <div id="legend-toggle" onclick="toggleLegend()">
+        <span>Legend</span><span id="legend-arrow">▲</span>
+      </div>
+      <div id="legend-body">
+        <div class="legend-row"><span style="font-size:12px;line-height:1">⭐</span> Entry point</div>
+        <div class="legend-row"><div class="legend-dot" style="background:#4E79A7"></div> File</div>
+        <div class="legend-row"><div class="legend-dot" style="background:#F28E2B"></div> Class</div>
+        <div class="legend-row"><div class="legend-dot" style="background:#59A14F"></div> Function</div>
+        <div class="legend-row"><div class="legend-dot" style="background:#76B7B2"></div> Method</div>
+        <div class="legend-row"><div class="legend-diamond" style="background:#E15759"></div> Library/Import</div>
+        <div class="legend-row"><div class="legend-dot" style="background:#FF2222"></div> Sensitive file</div>
+        <div class="legend-row"><div class="legend-dot" style="background:#59A14F;border:1px solid #59A14F"></div> Exit node (no outgoing calls)</div>
+      </div>
+    </div>
+    <div id="stats"></div>
   </div>
 
-  <div id="stats"></div>
 </div>
 
 <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
@@ -169,7 +303,10 @@ const RAW = {graph_json};
 const nodeMap = {{}};
 RAW.nodes.forEach(n => {{ nodeMap[n.id] = n; }});
 
-// adjacency: outgoing edges per node
+// Traversal paths per entry point (BFS)
+const TRAVERSALS = RAW.traversals || {{}};
+
+// Outgoing adjacency
 const outAdj = {{}};
 RAW.edges.forEach(e => {{
   if (!outAdj[e.from]) outAdj[e.from] = [];
@@ -181,46 +318,74 @@ const kindColors = {{
   method: '#76B7B2', import: '#E15759'
 }};
 
-// ── Build vis network ──
-const nodes = new vis.DataSet(RAW.nodes.map(n => ({{
+const ENTRY_SET = new Set(RAW.entry_points || []);
+
+// ── vis-network ──
+const visNodes = new vis.DataSet(RAW.nodes.map(n => ({{
   id: n.id,
   label: n.is_entry_point ? '⭐ ' + n.label : n.label,
-  color: n.color,
-  shape: n.shape,
-  size: n.size || 14,
+  color: n.color, shape: n.shape, size: n.size || 14,
   font: {{ color: '#e0e0e0', size: n.is_entry_point ? 13 : 11 }},
   borderWidth: n.is_entry_point ? 2 : 1,
 }})));
-const edges = new vis.DataSet(RAW.edges);
-const container = document.getElementById('graph');
-const network = new vis.Network(container, {{ nodes, edges }}, {{
-  physics: {{ stabilization: {{ iterations: 200 }}, barnesHut: {{ gravitationalConstant: -9000, springLength: 130 }} }},
-  interaction: {{ tooltipDelay: 80, hideEdgesOnDrag: true }},
-  edges: {{ smooth: {{ type: 'continuous', roundness: 0.25 }} }},
-}});
+const visEdges = new vis.DataSet(RAW.edges);
+const network = new vis.Network(
+  document.getElementById('graph'),
+  {{ nodes: visNodes, edges: visEdges }},
+  {{
+    physics: {{ stabilization: {{ iterations: 200 }}, barnesHut: {{ gravitationalConstant: -9000, springLength: 130 }} }},
+    interaction: {{ tooltipDelay: 80, hideEdgesOnDrag: true }},
+    edges: {{ smooth: {{ type: 'continuous', roundness: 0.25 }} }},
+  }}
+);
 
 document.getElementById('stats').textContent =
   RAW.nodes.length + ' nodes · ' + RAW.edges.length + ' edges · ' +
   (RAW.entry_points || []).length + ' entry points · ' +
   (RAW.sensitive_files || []).length + ' sensitive';
 
-// ── Summary parser ──
+// ── Panel toggle ──
+const panelOpen = {{ ep: false, sensitive: false }};
+function togglePanel(name) {{
+  panelOpen[name] = !panelOpen[name];
+  const body = document.getElementById(name + '-body');
+  const tog  = document.getElementById(name + '-toggle');
+  body.classList.toggle('collapsed', !panelOpen[name]);
+  tog.classList.toggle('open', panelOpen[name]);
+}}
+
+// Legend
+function toggleLegend() {{
+  const b = document.getElementById('legend-body');
+  const a = document.getElementById('legend-arrow');
+  const open = b.style.display === 'block';
+  b.style.display = open ? 'none' : 'block';
+  a.textContent = open ? '▲' : '▼';
+}}
+
+// ── Tabs ──
+let activeTab = 'details';
+function switchTab(name) {{
+  activeTab = name;
+  document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+  document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
+  document.getElementById('tab-' + name).classList.add('active');
+  document.getElementById('pane-' + name).classList.add('active');
+}}
+
+// ── Helpers ──
 const SECTION_KEYS = ['WHAT','WHY','IMPACT','EXTEND','DECAY','VULNERABILITIES'];
 const SECTION_ICONS = {{ WHAT:'📌', WHY:'🎯', IMPACT:'⚡', EXTEND:'🔧', DECAY:'⏳', VULNERABILITIES:'🔴' }};
 
 function parseSummary(text) {{
   if (!text) return null;
   const sections = {{}};
-  let current = null;
+  let cur = null;
   for (const line of text.split('\\n')) {{
-    const trimmed = line.trim();
-    const m = trimmed.match(/^(WHAT|WHY|IMPACT|EXTEND|DECAY|VULNERABILITIES):\\s*(.*)/i);
-    if (m) {{
-      current = m[1].toUpperCase();
-      sections[current] = m[2] ? [m[2]] : [];
-    }} else if (current && trimmed) {{
-      sections[current].push(trimmed);
-    }}
+    const t = line.trim();
+    const m = t.match(/^(WHAT|WHY|IMPACT|EXTEND|DECAY|VULNERABILITIES):\\s*(.*)/i);
+    if (m) {{ cur = m[1].toUpperCase(); sections[cur] = m[2] ? [m[2]] : []; }}
+    else if (cur && t) sections[cur].push(t);
   }}
   return Object.keys(sections).length ? sections : null;
 }}
@@ -231,77 +396,31 @@ function renderSection(key, lines) {{
   const cls = key === 'VULNERABILITIES' ? 'vuln' : key.toLowerCase();
   return `<div class="section section-${{cls}}">
     <div class="section-label">${{SECTION_ICONS[key]||''}} ${{key}}</div>
-    <div class="section-body">${{esc(lines.join(' '))}}</div>
-  </div>`;
+    <div class="section-body">${{esc(lines.join(' '))}}</div></div>`;
 }}
 
-// ── Breadcrumb trail ──
-let trail = []; // array of node ids
-
-function renderBreadcrumb() {{
-  const el = document.getElementById('breadcrumb');
-  if (!trail.length) {{ el.innerHTML = ''; return; }}
-  el.innerHTML = trail.map((id, i) => {{
-    const n = nodeMap[id];
-    const lbl = n ? n.label : id;
-    const isCurrent = i === trail.length - 1;
-    return (i > 0 ? '<span class="crumb-sep">›</span>' : '') +
-      `<span class="crumb${{isCurrent ? ' current' : ''}}" onclick="jumpToTrailIndex(${{i}})" title="${{esc(lbl)}}">${{esc(lbl.length > 16 ? lbl.slice(0,15)+'…' : lbl)}}</span>`;
-  }}).join('');
+function shortLabel(lbl, max) {{
+  return lbl.length > max ? lbl.slice(0, max - 1) + '…' : lbl;
 }}
 
-function jumpToTrailIndex(i) {{
-  trail = trail.slice(0, i + 1);
-  focusNode(trail[trail.length - 1], false);
-}}
+// ── Current state ──
+let currentNodeId = null;
+let currentEntryId = null;  // entry point in flow context
 
-// ── Next-nodes panel ──
-function renderNextNodes(nodeId) {{
-  const nexts = outAdj[nodeId] || [];
-  const el = document.getElementById('next-nodes-list');
-  if (!nexts.length) {{
-    el.innerHTML = '<span class="no-next">No outgoing connections</span>';
-    return;
-  }}
-  el.innerHTML = nexts.map(e => {{
-    const tn = nodeMap[e.id];
-    if (!tn) return '';
-    const kc = kindColors[tn.kind] || '#888';
-    return `<div class="next-chip" onclick="navigateTo('${{e.id}}')">
-      <span class="next-chip-arrow">→</span>
-      <span class="next-chip-label" title="${{esc(tn.label)}}">${{esc(tn.label)}}</span>
-      <span class="next-chip-kind" style="background:${{kc}}22;color:${{kc}};border:1px solid ${{kc}}">${{tn.kind}}</span>
-    </div>`;
-  }}).join('');
-}}
-
-// navigate = add to trail and focus
-function navigateTo(id) {{
-  if (trail.length === 0 || trail[trail.length - 1] !== id) {{
-    trail.push(id);
-  }}
-  focusNode(id, false);
-}}
-
-// ── Main info renderer ──
-function renderInfo(n) {{
+// ── Details tab renderer ──
+function renderDetails(n) {{
   const kc = kindColors[n.kind] || '#888';
   let html = '<div class="kind-row">';
   html += `<span class="kind-badge" style="background:${{kc}}22;color:${{kc}};border:1px solid ${{kc}}">${{n.kind}}</span>`;
-  if (n.is_entry_point) html += `<span class="ep-star" title="${{n.entry_point_type}}">⭐</span><span style="font-size:11px;color:#aa9900">${{n.entry_point_type}}</span>`;
+  if (n.is_entry_point) html += `<span class="ep-star">⭐</span><span style="font-size:11px;color:#aa9900">${{n.entry_point_type||''}}</span>`;
   html += '</div>';
   html += `<div class="meta-row"><b>Name:</b> ${{esc(n.label)}}</div>`;
-  if (n.file) html += `<div class="meta-row"><b>File:</b> ${{esc(n.file)}}${{n.line ? ' :' + n.line : ''}}</div>`;
+  if (n.file) html += `<div class="meta-row"><b>File:</b> ${{esc(n.file)}}${{n.line ? '&nbsp;:' + n.line : ''}}</div>`;
 
-  // sensitive findings block
   if (n.is_sensitive && n.sensitive_meta && n.sensitive_meta.findings) {{
-    html += `<div class="sensitive-block">
-      <div class="sensitive-block-title">🔴 HIGHLY SENSITIVE FILE</div>`;
+    html += `<div class="sensitive-block"><div class="sensitive-block-title">🔴 SENSITIVE — CREDENTIAL / PII DETECTED</div>`;
     n.sensitive_meta.findings.forEach(f => {{
-      html += `<div class="finding-row">
-        <span class="finding-cat">${{esc(f.description)}}</span>
-        <span class="finding-line">line ${{f.line}}</span>
-      </div>`;
+      html += `<div class="finding-row"><span class="finding-cat">${{esc(f.description)}}</span><span class="finding-line">line ${{f.line}}</span></div>`;
     }});
     html += '</div>';
   }}
@@ -314,80 +433,232 @@ function renderInfo(n) {{
       html += `<div class="section section-plain"><div class="section-body">${{esc(n.summary)}}</div></div>`;
     }}
   }} else if (n.enrich_error) {{
-    html += `<div class="no-summary">No summary available</div>`;
-    html += `<div class="enrich-err">⚠ LLM enrichment failed:<br>${{esc(n.enrich_error)}}</div>`;
+    html += `<div class="no-summary">No summary available</div>
+      <div class="enrich-err">⚠ LLM enrichment failed:<br>${{esc(n.enrich_error)}}</div>`;
   }} else {{
-    html += '<div class="no-summary">No summary — run without --no-enrich to generate</div>';
+    html += '<div class="no-summary">No summary — run jarvis-graphify without --no-enrich</div>';
   }}
 
   document.getElementById('info-content').innerHTML = html;
+
+  // Next nodes
+  const nexts = outAdj[n.id] || [];
+  const wrap = document.getElementById('next-nodes-wrap');
+  if (nexts.length) {{
+    document.getElementById('next-nodes-list').innerHTML = nexts.map(e => {{
+      const tn = nodeMap[e.id];
+      if (!tn) return '';
+      const kc2 = kindColors[tn.kind] || '#888';
+      return `<div class="next-chip" onclick="focusNode('${{e.id}}', false)">
+        <span class="next-chip-arrow">→</span>
+        <span class="next-chip-label" title="${{esc(tn.label)}}">${{esc(tn.label)}}</span>
+        <span class="next-chip-kind" style="background:${{kc2}}22;color:${{kc2}};border:1px solid ${{kc2}}">${{tn.kind}}</span>
+      </div>`;
+    }}).join('');
+    wrap.style.display = 'block';
+  }} else {{
+    wrap.style.display = 'none';
+  }}
 }}
 
-// ── Focus a node ──
-function focusNode(id, resetTrail) {{
-  if (resetTrail) {{ trail = [id]; }}
-  else if (!trail.includes(id)) {{ trail.push(id); }}
+// ── Flow tab renderer ──
+function renderFlow(nodeId, entryId) {{
+  const ctxEl    = document.getElementById('flow-context');
+  const flowEl   = document.getElementById('flow-content');
+
+  // If a specific entryId is provided, render that path
+  if (entryId && TRAVERSALS[entryId]) {{
+    currentEntryId = entryId;
+    const path = TRAVERSALS[entryId];
+    const epNode = nodeMap[entryId];
+    ctxEl.style.display = 'flex';
+    ctxEl.innerHTML = `<span class="fc-label">Flow from:</span>
+      <span class="fc-name">⭐ ${{esc(shortLabel(epNode ? epNode.label : entryId, 30))}}</span>`;
+    renderFlowPath(path, nodeId, flowEl);
+    return;
+  }}
+
+  // Node clicked without entry context — find reachable from entry points
+  if (!entryId && nodeId) {{
+    // Check if this is itself an entry point
+    if (ENTRY_SET.has(nodeId) && TRAVERSALS[nodeId]) {{
+      currentEntryId = nodeId;
+      ctxEl.style.display = 'flex';
+      ctxEl.innerHTML = `<span class="fc-label">Flow from:</span>
+        <span class="fc-name">⭐ ${{esc(shortLabel(nodeMap[nodeId]?.label || nodeId, 30))}}</span>`;
+      renderFlowPath(TRAVERSALS[nodeId], nodeId, flowEl);
+      return;
+    }}
+
+    // If we already have a context entry, find node in that path
+    if (currentEntryId && TRAVERSALS[currentEntryId]) {{
+      const path = TRAVERSALS[currentEntryId];
+      if (path.includes(nodeId)) {{
+        const epNode = nodeMap[currentEntryId];
+        ctxEl.style.display = 'flex';
+        ctxEl.innerHTML = `<span class="fc-label">Flow from:</span>
+          <span class="fc-name">⭐ ${{esc(shortLabel(epNode ? epNode.label : currentEntryId, 30))}}</span>`;
+        renderFlowPath(path, nodeId, flowEl);
+        return;
+      }}
+    }}
+
+    // Find all entry points that can reach this node
+    const reachableFrom = Object.entries(TRAVERSALS)
+      .filter(([eid, path]) => path.includes(nodeId))
+      .map(([eid]) => eid);
+
+    if (reachableFrom.length) {{
+      ctxEl.style.display = 'none';
+      flowEl.innerHTML = `
+        <div class="flow-hint" style="margin-bottom:8px">This node is reachable from:</div>
+        <div class="flow-entry-select">
+          ${{reachableFrom.slice(0, 8).map(eid => {{
+            const en = nodeMap[eid];
+            return `<span class="flow-ep-btn" onclick="renderFlow('${{nodeId}}','${{eid}}');switchTab('flow')">
+              ⭐ ${{esc(shortLabel(en ? en.label : eid, 22))}}
+            </span>`;
+          }}).join('')}}
+        </div>`;
+    }} else {{
+      ctxEl.style.display = 'none';
+      flowEl.innerHTML = '<div class="flow-hint">No entry point leads to this node — it may be a standalone utility or library.</div>';
+    }}
+    return;
+  }}
+
+  ctxEl.style.display = 'none';
+  flowEl.innerHTML = '<div class="flow-hint">Click an ⭐ entry point above to see the full execution flow from entry → exit</div>';
+}}
+
+function renderFlowPath(path, activeId, el) {{
+  // Detect exit nodes: nodes in path with no outgoing edges that stay in path
+  const pathSet = new Set(path);
+  const isExit = id => !(outAdj[id] || []).some(e => pathSet.has(e.id));
+
+  const steps = path.slice(0, 40);
+  let html = '<div class="flow-path">';
+  steps.forEach((nid, i) => {{
+    const n = nodeMap[nid];
+    if (!n) return;
+    const kc = kindColors[n.kind] || '#888';
+    const exit = isExit(nid);
+    const isActiveStep = nid === activeId;
+    const isEntryStep = i === 0;
+
+    if (i > 0) html += '<div class="flow-connector"></div>';
+    html += `<div class="flow-step${{isActiveStep ? ' flow-active' : ''}}${{exit ? ' flow-exit' : ''}}"
+               onclick="focusNode('${{nid}}', false); switchTab('details')">
+      <div class="flow-num">${{i + 1}}</div>
+      <div class="flow-body">
+        <div class="flow-label" title="${{esc(n.label)}}">${{esc(shortLabel(n.label, 28))}}</div>
+        <div class="flow-meta">
+          <span class="flow-kind" style="color:${{kc}}">${{n.kind}}</span>
+          ${{isEntryStep ? '<span class="flow-badge badge-entry">ENTRY</span>' : ''}}
+          ${{exit ? '<span class="flow-badge badge-exit">EXIT</span>' : ''}}
+          ${{n.file ? '<span style="font-size:9px;color:#444">' + esc(shortLabel(n.file, 22)) + '</span>' : ''}}
+        </div>
+      </div>
+    </div>`;
+  }});
+  html += '</div>';
+  if (path.length > 40) {{
+    html += `<div class="flow-more">+${{path.length - 40}} more nodes in path</div>`;
+  }}
+  el.innerHTML = html;
+}}
+
+// ── Focus a node (select + pan + update panels) ──
+function focusNode(id, resetEntry) {{
+  currentNodeId = id;
+  if (resetEntry) currentEntryId = ENTRY_SET.has(id) ? id : null;
 
   network.selectNodes([id]);
-  network.focus(id, {{ scale: 1.2, animation: {{ duration: 400 }} }});
+  network.focus(id, {{ scale: 1.2, animation: {{ duration: 350 }} }});
 
   const n = nodeMap[id];
-  if (n) renderInfo(n);
-  renderNextNodes(id);
-  renderBreadcrumb();
+  if (n) renderDetails(n);
+  renderFlow(id, ENTRY_SET.has(id) ? id : (currentEntryId || null));
+
+  // Highlight active chip
+  document.querySelectorAll('.ep-chip').forEach(c => {{
+    c.classList.toggle('active', c.dataset.id === id);
+  }});
 }}
 
-// ── Entry point chips ──
-const epChips = document.getElementById('ep-chips');
-(RAW.entry_points || []).forEach(id => {{
-  const n = nodeMap[id];
-  if (!n) return;
-  const chip = document.createElement('span');
-  chip.className = 'ep-chip';
-  chip.innerHTML = `⭐ ${{esc(n.label)}} <span class="ep-type">${{n.entry_point_type||''}}</span>`;
-  chip.onclick = () => focusNode(id, true);
-  epChips.appendChild(chip);
-}});
-if (!(RAW.entry_points||[]).length) {{
-  epChips.innerHTML = '<span style="color:#444;font-size:11px">None detected</span>';
+// ── Build entry point chips ──
+const epBody   = document.getElementById('ep-chips');
+const epCount  = document.getElementById('ep-count');
+const eps = RAW.entry_points || [];
+epCount.textContent = eps.length;
+if (!eps.length) {{
+  epBody.innerHTML = '<span style="color:#444;font-size:11px">None detected</span>';
+}} else {{
+  eps.forEach(id => {{
+    const n = nodeMap[id];
+    if (!n) return;
+    const chip = document.createElement('span');
+    chip.className = 'ep-chip';
+    chip.dataset.id = id;
+    chip.innerHTML = `⭐ ${{esc(n.label)}} <span class="ep-type">${{n.entry_point_type||''}}</span>`;
+    chip.onclick = () => {{
+      focusNode(id, true);
+      // Auto-switch to flow tab when entry point is clicked
+      switchTab('flow');
+    }};
+    epBody.appendChild(chip);
+  }});
+  // Auto-open if few enough entries
+  if (eps.length <= 12) togglePanel('ep');
 }}
 
-// ── Sensitive file chips ──
-const sensChips = document.getElementById('sensitive-chips');
-(RAW.sensitive_files || []).forEach(id => {{
-  const n = nodeMap[id];
-  if (!n) return;
-  const count = (n.sensitive_meta || {{}}).finding_count || 1;
-  const chip = document.createElement('span');
-  chip.className = 'sensitive-chip';
-  chip.innerHTML = `🔴 ${{esc(n.label)}} <span style="font-size:10px;opacity:0.7">(${{count}})</span>`;
-  chip.onclick = () => focusNode(id, true);
-  sensChips.appendChild(chip);
-}});
-if (!(RAW.sensitive_files||[]).length) {{
-  sensChips.innerHTML = '<span style="color:#444;font-size:11px">None detected ✓</span>';
+// ── Build sensitive file chips ──
+const sensBody  = document.getElementById('sensitive-chips');
+const sensCount = document.getElementById('sensitive-count');
+const sfs = RAW.sensitive_files || [];
+sensCount.textContent = sfs.length;
+if (sfs.length) {{
+  sensCount.classList.add('warn');
+  sfs.forEach(id => {{
+    const n = nodeMap[id];
+    if (!n) return;
+    const count = (n.sensitive_meta || {{}}).finding_count || 1;
+    const chip = document.createElement('span');
+    chip.className = 'sensitive-chip';
+    chip.innerHTML = `🔴 ${{esc(n.label)}} <span style="font-size:10px;opacity:0.7">(${{count}})</span>`;
+    chip.onclick = () => focusNode(id, true);
+    sensBody.appendChild(chip);
+  }});
+  if (sfs.length <= 8) togglePanel('sensitive');
+}} else {{
+  sensBody.innerHTML = '<span style="color:#2a5a2a;font-size:11px">✓ None detected</span>';
 }}
 
-// ── Click handler ──
+// ── Network click ──
 network.on('click', params => {{
   if (params.nodes.length > 0) focusNode(params.nodes[0], false);
 }});
 
 // ── Search ──
-const searchEl = document.getElementById('search');
+const searchEl  = document.getElementById('search');
 const resultsEl = document.getElementById('search-results');
 searchEl.addEventListener('input', () => {{
   const q = searchEl.value.toLowerCase().trim();
   resultsEl.innerHTML = '';
   if (!q) {{ resultsEl.style.display = 'none'; return; }}
-  const matches = RAW.nodes.filter(n => n.label.toLowerCase().includes(q)).slice(0, 20);
+  const matches = RAW.nodes.filter(n => n.label.toLowerCase().includes(q)).slice(0, 25);
   if (!matches.length) {{ resultsEl.style.display = 'none'; return; }}
   resultsEl.style.display = 'block';
   matches.forEach(n => {{
     const div = document.createElement('div');
     div.className = 'search-item';
-    div.textContent = n.label + '  [' + n.kind + ']';
-    div.onclick = () => {{ focusNode(n.id, true); resultsEl.style.display='none'; searchEl.value=''; }};
+    const kc = kindColors[n.kind] || '#888';
+    div.innerHTML = `<span style="color:${{kc}};font-size:10px;text-transform:uppercase;margin-right:5px">${{n.kind}}</span>${{esc(n.label)}}`;
+    div.onclick = () => {{
+      focusNode(n.id, false);
+      resultsEl.style.display = 'none';
+      searchEl.value = '';
+    }};
     resultsEl.appendChild(div);
   }});
 }});

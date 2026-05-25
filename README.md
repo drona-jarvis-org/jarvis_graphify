@@ -245,9 +245,62 @@ jarvis-graphify scan .                   # explicit subcommand form
 jarvis-graphify setup                    # create config in current directory
 jarvis-graphify setup --force            # overwrite existing config
 
+jarvis-graphify integrate                # wire graph into all AI tools (Cursor + Claude Code + Codex)
+jarvis-graphify integrate --cursor       # Cursor only  → .cursor/rules/jarvis-graphify.mdc
+jarvis-graphify integrate --claude       # Claude Code  → CLAUDE.md
+jarvis-graphify integrate --codex        # Codex / OpenAI Agents → AGENTS.md
+
 jarvis-graphify --version
 jarvis-graphify --help
 ```
+
+---
+
+## IDE deep-integration (`jarvis-graphify integrate`)
+
+After generating the graph, run `integrate` to automatically wire the knowledge graph
+into your AI coding tools:
+
+```bash
+cd /path/to/your-project
+jarvis-graphify .           # generate the graph
+jarvis-graphify integrate   # create IDE rules for all supported tools
+```
+
+This creates project-level rules that instruct each AI tool to **always consult the
+pre-computed knowledge graph before reading raw source files**, reducing token usage
+and giving the AI richer context on every query.
+
+### What gets created
+
+| Tool | File created / updated | Effect |
+|------|----------------------|--------|
+| **Cursor** | `.cursor/rules/jarvis-graphify.mdc` | `alwaysApply: true` rule — injected into every Cursor AI request |
+| **Claude Code** | `CLAUDE.md` | `<!-- jarvis-graphify:start/end -->` section — read by Claude Code on every session |
+| **Codex / OpenAI Agents** | `AGENTS.md` | Standard Codex agents knowledge file |
+
+### How the AI uses it
+
+Each rule tells the AI:
+
+1. **Project questions** → read `jarvis-graphify-out/graph_understanding.md` first (pre-summarised, lowest token cost)
+2. **Node-level detail** → look up in `jarvis-graphify-out/graph.json` by `id` or `label`
+3. **Raw source** → only when implementation specifics aren't covered by the graph
+4. **Library questions** → check node `summary.DECAY` + `summary.VULNERABILITIES` in graph.json
+
+The rules also embed live stats (node count, edge count, entry points, sensitive files)
+pulled from `graph.json` so the AI knows the graph exists and what it contains.
+
+### Keeping it up to date
+
+Re-run both commands after significant code changes:
+
+```bash
+jarvis-graphify .           # regenerate graph
+jarvis-graphify integrate   # refresh IDE rules with updated stats
+```
+
+The `integrate` command is idempotent — it replaces the existing section rather than appending.
 
 ---
 
