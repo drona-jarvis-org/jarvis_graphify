@@ -117,8 +117,9 @@ _SKIP_EXTENSIONS = {
     ".pyc", ".pyo", ".so", ".dylib", ".dll", ".exe", ".bin",
 }
 
-# File names that are always expected to have env-style content (reduce noise)
-_EXPECTED_ENV_FILES = {"example", "sample", "template", "example.env", ".env.example"}
+# Name fragments that mark a file as a template / example (not a real secrets file)
+# Matched against the lowercased filename — if any fragment appears, the file is skipped.
+_EXAMPLE_FRAGMENTS = {"example", "sample", "template", "dummy", "fake", "placeholder", "stub"}
 
 
 def scan_file_for_sensitive(path: Path) -> list[Finding]:
@@ -130,9 +131,9 @@ def scan_file_for_sensitive(path: Path) -> list[Finding]:
     if path.suffix.lower() in _SKIP_EXTENSIONS:
         return []
 
-    # Skip example/template env files — they're meant to be committed
+    # Skip example/template/stub env files — they're meant to be committed with fake values
     name_lower = path.name.lower()
-    if any(e in name_lower for e in _EXPECTED_ENV_FILES):
+    if any(frag in name_lower for frag in _EXAMPLE_FRAGMENTS):
         return []
 
     try:

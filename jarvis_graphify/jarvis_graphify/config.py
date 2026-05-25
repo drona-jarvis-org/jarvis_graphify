@@ -77,11 +77,25 @@ def create_settings(target_dir: Path, force: bool = False) -> Path:
             "Only the block matching your chosen backend needs to be filled in."
         ),
         "exclude": {
-            "_readme": "Optional. Control what gets LLM summaries and what gets sensitivity scanning.",
-            "libraries": ["os", "sys", "re", "json", "typing", "abc", "pathlib", "collections", "itertools", "functools"],
-            "methods": ["__init__", "__str__", "__repr__", "__eq__", "__hash__", "__len__", "__iter__", "__next__"],
+            "_readme": (
+                "Optional. Control what gets LLM summaries and what gets sensitivity scanning.\n"
+                "sensitivity_files: glob patterns for files to skip when scanning for secrets.\n"
+                "  .env, .env.local, .yaml, .json, .pem etc. are always scanned — add patterns\n"
+                "  here to suppress false positives (e.g. test fixtures, generated configs)."
+            ),
+            "libraries": ["os", "sys", "re", "json", "typing", "abc", "pathlib",
+                          "collections", "itertools", "functools"],
+            "methods": ["__init__", "__str__", "__repr__", "__eq__", "__hash__",
+                        "__len__", "__iter__", "__next__"],
             "enrich_files": [],
-            "sensitivity_files": ["tests/**", "**/*.example", "**/*.sample"]
+            "sensitivity_files": [
+                "tests/**",
+                "**/*.example",
+                "**/*.sample",
+                "**/*.test.*",
+                "**/fixtures/**",
+                "**/testdata/**"
+            ]
         },
         "llm": {
             "backend": "ollama",

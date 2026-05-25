@@ -21,6 +21,24 @@ _CODE_EXTENSIONS = {
     ".cs", ".cpp", ".c", ".h", ".hpp", ".kt", ".swift", ".php", ".scala",
 }
 
+# Non-code file types that must still be scanned for secrets / credentials.
+# These get a "file" node only when a finding is detected — no code structure extracted.
+_SENSITIVE_ONLY_EXTENSIONS = {
+    ".env",                          # standard .env files
+    ".json",                         # service-account keys, CI configs
+    ".yaml", ".yml",                 # k8s configs, GitHub Actions, secrets files
+    ".toml",                         # Rust / Python project configs
+    ".ini", ".cfg", ".conf",         # classic config files
+    ".properties",                   # Java / Spring application config
+    ".plist",                        # macOS plist (often contains tokens)
+    ".pem", ".key", ".cer", ".crt",  # certificates and private keys
+    ".p12", ".pfx",                  # PKCS bundles
+    ".xml",                          # Spring XML beans, Android manifests
+}
+
+# Maximum file size (bytes) to scan for sensitivity — avoids reading huge lock files
+_MAX_SENSITIVE_FILE_BYTES = 512 * 1024  # 512 KB
+
 
 @dataclass
 class CodeNode:
@@ -336,24 +354,75 @@ def _scan_generic(path: Path, root: Path, result: ScanResult, exclusions: dict |
             result.edges.append(CodeEdge(file_id, fn_id, "contains"))
 
 
+# ── Sensitive-only scanner (non-code files: .env, .json, .yaml, certs…) ───
+
+def _is_env_file(path: Path) -> bool:
+    """Return True for .env, .env.local, .env.production, .env.* variants."""
+    name = path.name.lower()
+    return name == ".env" or name.startswith(".env.")
+
+
+def _scan_sensitive_only(path: Path, root: Path, result: ScanResult,
+                          exclusions: dict | None = None) -> None:
+    """Scan a non-code file for credentials/secrets and add as a red node if found.
+
+    No code structure (functions/classes) is extracted — only sensitive findings.
+    The node is added only when at least one finding is detected.
+    """
+    rel = _rel(path, root)
+
+    # Respect sensitivity_files exclusions
+    if _skip_sensitivity(rel, exclusions):
+        return
+
+    # Skip files over the size limit (e.g. package-lock.json, yarn.lock)
+    try:
+        if path.stat().st_size > _MAX_SENSITIVE_FILE_BYTES:
+            return
+    except OSError:
+        return
+
+    sensitive_meta = summarise_findings(scan_file_for_sensitive(path))
+    if not sensitive_meta.get("is_sensitive"):
+        return  # clean file — no node added, keeps graph uncluttered
+
+    file_id = _safe_id(rel.replace("/", "_").replace(".", "_"))
+    # Don't overwrite a node already created by the code scanner
+    if any(n.id == file_id for n in result.nodes):
+        return
+
+    result.nodes.append(CodeNode(
+        id=file_id, label=rel, kind="file", file=rel, line=0,
+        source_snippet="", sensitive_meta=sensitive_meta,
+    ))
+
+
 # ── Public API ─────────────────────────────────────────────────────────────
 
 def scan_directory(root: Path, exclusions: dict | None = None) -> ScanResult:
     """Recursively scan root for code files and return a ScanResult."""
     result = ScanResult()
-    seen_ids: set[str] = set()
 
     for path in sorted(root.rglob("*")):
         # skip ignored dirs
         if any(part in _IGNORE_DIRS or part.endswith(".egg-info") for part in path.parts):
             continue
-        if not path.is_file() or path.suffix.lower() not in _CODE_EXTENSIONS:
+        if not path.is_file():
             continue
 
-        if path.suffix.lower() == ".py":
-            _scan_python(path, root, result, exclusions=exclusions)
-        else:
-            _scan_generic(path, root, result, exclusions=exclusions)
+        ext = path.suffix.lower()
+
+        # ── Code files: full structure + sensitivity scan ──
+        if ext in _CODE_EXTENSIONS:
+            if ext == ".py":
+                _scan_python(path, root, result, exclusions=exclusions)
+            else:
+                _scan_generic(path, root, result, exclusions=exclusions)
+
+        # ── Config / env / cert files: sensitivity-only scan ──
+        # Also catches .env.local, .env.production (name starts with ".env")
+        elif ext in _SENSITIVE_ONLY_EXTENSIONS or _is_env_file(path):
+            _scan_sensitive_only(path, root, result, exclusions=exclusions)
 
     # deduplicate nodes by id (keep first)
     seen: set[str] = set()
