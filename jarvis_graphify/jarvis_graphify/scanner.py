@@ -1,6 +1,7 @@
 """Code entity scanner — extracts functions, classes, methods, and imports from source files."""
 from __future__ import annotations
 import ast
+import fnmatch
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -65,6 +66,30 @@ def _rel(path: Path, root: Path) -> str:
         return str(path)
 
 
+# ── Exclusion helpers ──────────────────────────────────────────────────────
+
+def _skip_sensitivity(rel: str, exclusions: dict | None) -> bool:
+    """Return True if this file path should be excluded from sensitivity scanning."""
+    if not exclusions:
+        return False
+    patterns = exclusions.get("sensitivity_files", [])
+    if not patterns:
+        return False
+    filename = rel.split("/")[-1]
+    for pattern in patterns:
+        # Direct fnmatch against full relative path
+        if fnmatch.fnmatch(rel, pattern):
+            return True
+        # Filename-only match (e.g. "*.example" should match "tests/foo.example")
+        if fnmatch.fnmatch(filename, pattern):
+            return True
+        # Strip leading **/ to support patterns like "**/foo.sample"
+        stripped = pattern.lstrip("*").lstrip("/")
+        if stripped and fnmatch.fnmatch(rel, stripped):
+            return True
+    return False
+
+
 # ── Python scanner ─────────────────────────────────────────────────────────
 
 # Decorator names that signal an entry point
@@ -115,7 +140,7 @@ def _get_docstring(node: ast.AST) -> str:
     return ""
 
 
-def _scan_python(path: Path, root: Path, result: ScanResult) -> None:
+def _scan_python(path: Path, root: Path, result: ScanResult, exclusions: dict | None = None) -> None:
     rel = _rel(path, root)
     stem = path.stem
     source = path.read_text(encoding="utf-8", errors="replace")
@@ -126,7 +151,10 @@ def _scan_python(path: Path, root: Path, result: ScanResult) -> None:
         return
 
     file_id = _safe_id(rel.replace("/", "_").replace(".", "_"))
-    sensitive_meta = summarise_findings(scan_file_for_sensitive(path))
+    if _skip_sensitivity(rel, exclusions):
+        sensitive_meta: dict = {}
+    else:
+        sensitive_meta = summarise_findings(scan_file_for_sensitive(path))
     result.nodes.append(CodeNode(
         id=file_id, label=rel, kind="file", file=rel, line=0,
         source_snippet="", sensitive_meta=sensitive_meta,
@@ -230,7 +258,7 @@ _GO_FUNC = re.compile(r"""func\s+(?:\(\w+\s+\*?\w+\)\s+)?(\w+)\s*\(""")
 _GO_IMPORT = re.compile(r'"([\w./]+)"')
 
 
-def _scan_generic(path: Path, root: Path, result: ScanResult) -> None:
+def _scan_generic(path: Path, root: Path, result: ScanResult, exclusions: dict | None = None) -> None:
     rel = _rel(path, root)
     ext = path.suffix.lower()
     source = path.read_text(encoding="utf-8", errors="replace")
@@ -238,7 +266,10 @@ def _scan_generic(path: Path, root: Path, result: ScanResult) -> None:
     stem = re.sub(r"[^a-zA-Z0-9]", "_", path.stem)
 
     file_id = _safe_id(rel.replace("/", "_").replace(".", "_"))
-    sensitive_meta = summarise_findings(scan_file_for_sensitive(path))
+    if _skip_sensitivity(rel, exclusions):
+        sensitive_meta: dict = {}
+    else:
+        sensitive_meta = summarise_findings(scan_file_for_sensitive(path))
     result.nodes.append(CodeNode(id=file_id, label=rel, kind="file", file=rel,
                                  sensitive_meta=sensitive_meta))
 
@@ -307,7 +338,7 @@ def _scan_generic(path: Path, root: Path, result: ScanResult) -> None:
 
 # ── Public API ─────────────────────────────────────────────────────────────
 
-def scan_directory(root: Path) -> ScanResult:
+def scan_directory(root: Path, exclusions: dict | None = None) -> ScanResult:
     """Recursively scan root for code files and return a ScanResult."""
     result = ScanResult()
     seen_ids: set[str] = set()
@@ -320,9 +351,9 @@ def scan_directory(root: Path) -> ScanResult:
             continue
 
         if path.suffix.lower() == ".py":
-            _scan_python(path, root, result)
+            _scan_python(path, root, result, exclusions=exclusions)
         else:
-            _scan_generic(path, root, result)
+            _scan_generic(path, root, result, exclusions=exclusions)
 
     # deduplicate nodes by id (keep first)
     seen: set[str] = set()

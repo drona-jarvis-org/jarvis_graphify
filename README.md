@@ -235,12 +235,20 @@ pip install boto3
 ## All commands
 
 ```bash
+# ── Full scan ────────────────────────────────────────────────────────────────
 jarvis-graphify .                        # full scan — current directory
 jarvis-graphify /path/to/project         # scan any directory
 jarvis-graphify . --no-enrich            # structure + sensitive detection only (no LLM)
 jarvis-graphify . --out /tmp/my-graph    # custom output directory
 jarvis-graphify . -v                     # verbose — show each node as enriched
 
+# ── Incremental update ───────────────────────────────────────────────────────
+jarvis-graphify update                   # re-enrich only new/modified files (fast)
+jarvis-graphify update /path/to/project  # update a specific project
+jarvis-graphify update --force-libraries # also re-enrich library summaries
+jarvis-graphify update -v                # verbose — show which nodes are updated
+
+# ── Config + IDE integration ─────────────────────────────────────────────────
 jarvis-graphify scan .                   # explicit subcommand form
 jarvis-graphify setup                    # create config in current directory
 jarvis-graphify setup --force            # overwrite existing config
@@ -253,6 +261,112 @@ jarvis-graphify integrate --codex        # Codex / OpenAI Agents → AGENTS.md
 jarvis-graphify --version
 jarvis-graphify --help
 ```
+
+---
+
+## Incremental update (`jarvis-graphify update`)
+
+After the first full scan, use `update` instead of a full rescan when you add or modify files:
+
+```bash
+jarvis-graphify update                   # re-enrich only changed files
+jarvis-graphify update --force-libraries # also refresh library summaries
+jarvis-graphify update -v                # verbose — show each updated node
+```
+
+### How it works
+
+| File state | What happens |
+|-----------|-------------|
+| **Modified** (mtime > graph.json) | All nodes in this file are re-enriched |
+| **New file** | Scanned and enriched from scratch |
+| **Deleted file** | Its nodes are removed from the graph |
+| **Unchanged file** | Existing summaries reused — no LLM call |
+| **Library / import** | Summary always reused (use `--force-libraries` to refresh) |
+
+The `update` command outputs a clear summary:
+
+```
+jarvis-graphify 1.1.0  update (incremental)
+  project : /path/to/your-project
+
+[1/3] Scanning codebase…
+  142 nodes · 89 edges · 5 entry points
+
+[2/3] Detecting changes…
+  3 file(s) changed since last graph
+    • src/api.py  (modified)
+    • src/models/user.py  (new)
+    • src/utils/parser.py  (modified)
+  Reusing 118 existing summaries
+  Enriching 24 nodes via ollama (qwen3:4b)…
+  enriched 24 nodes
+
+[3/3] Rebuilding graph…
+Done. 24 nodes updated, 118 reused.
+```
+
+> **First run with `update`:** if no `graph.json` exists yet, it performs a full scan automatically.
+
+---
+
+## Exclusions
+
+Control what gets LLM summaries and what gets sensitivity scanning via the `exclude`
+section in `jarvis-graphify-in/settings.json`:
+
+```json
+{
+  "exclude": {
+    "libraries": ["os", "sys", "re", "json", "typing", "abc", "pathlib",
+                  "collections", "itertools", "functools"],
+    "methods":   ["__init__", "__str__", "__repr__", "__eq__", "__hash__",
+                  "__len__", "__iter__", "__next__"],
+    "enrich_files":      [],
+    "sensitivity_files": ["tests/**", "**/*.example", "**/*.sample"]
+  },
+  "llm": { ... }
+}
+```
+
+### Exclusion rules
+
+| Key | Applies to | Effect |
+|-----|-----------|--------|
+| `libraries` | `import` nodes whose name matches | Skip LLM summary generation — node still appears in graph, just without a summary |
+| `methods` | `method` and `function` nodes whose bare name matches (e.g. `__init__`) | Skip LLM summary generation |
+| `enrich_files` | Glob patterns matched against file path | Skip LLM enrichment for **all nodes** in matching files |
+| `sensitivity_files` | Glob patterns matched against file path | Skip sensitive-data scanning for matching files (they won't appear as red nodes) |
+
+### Examples
+
+**Skip stdlib and boilerplate — fastest scans:**
+```json
+"exclude": {
+  "libraries": ["os", "sys", "re", "json", "typing", "abc", "pathlib",
+                "collections", "itertools", "functools", "logging", "datetime"],
+  "methods":   ["__init__", "__str__", "__repr__", "__eq__", "__hash__",
+                "__len__", "__iter__", "__enter__", "__exit__"]
+}
+```
+
+**Skip test files entirely:**
+```json
+"exclude": {
+  "enrich_files":      ["tests/**", "**/test_*.py", "**/*_test.py"],
+  "sensitivity_files": ["tests/**", "**/fixtures/**"]
+}
+```
+
+**Skip generated / migration files from sensitivity scanning:**
+```json
+"exclude": {
+  "sensitivity_files": ["**/migrations/**", "**/*.generated.*", "**/*.example"]
+}
+```
+
+> Exclusions are read from `jarvis-graphify-in/settings.json` in the project directory (or any parent).
+> Run `jarvis-graphify setup` to get a pre-filled template with sensible defaults.
 
 ---
 

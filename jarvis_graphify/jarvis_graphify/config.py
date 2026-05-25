@@ -45,6 +45,20 @@ def load_gate_config(start: Path | None = None) -> dict:
     )
 
 
+def load_exclusions(start: Path | None = None) -> dict:
+    """Load the 'exclude' section from settings.json. Returns {} if not found."""
+    root = (start or Path.cwd()).resolve()
+    for candidate in [root, *root.parents]:
+        p = candidate / _SETTINGS_DIR / _SETTINGS_FILE
+        if p.exists():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                return raw.get("exclude", {})
+            except Exception:
+                return {}
+    return {}
+
+
 def create_settings(target_dir: Path, force: bool = False) -> Path:
     """Create jarvis-graphify-in/settings.json with a template config.
 
@@ -62,6 +76,13 @@ def create_settings(target_dir: Path, force: bool = False) -> Path:
             "jarvis-graphify LLM config. Set 'backend' to 'ollama', 'litellm', or 'bedrock'.\n"
             "Only the block matching your chosen backend needs to be filled in."
         ),
+        "exclude": {
+            "_readme": "Optional. Control what gets LLM summaries and what gets sensitivity scanning.",
+            "libraries": ["os", "sys", "re", "json", "typing", "abc", "pathlib", "collections", "itertools", "functools"],
+            "methods": ["__init__", "__str__", "__repr__", "__eq__", "__hash__", "__len__", "__iter__", "__next__"],
+            "enrich_files": [],
+            "sensitivity_files": ["tests/**", "**/*.example", "**/*.sample"]
+        },
         "llm": {
             "backend": "ollama",
 

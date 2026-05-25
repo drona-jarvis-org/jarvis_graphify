@@ -1,5 +1,6 @@
 """LLM enrichment — generates per-node working summaries with impact, why, and decay."""
 from __future__ import annotations
+import fnmatch
 import sys
 from .llm import call_llm
 from .scanner import CodeNode, NodeKind
@@ -80,16 +81,57 @@ Library name: {label}
 }
 
 
-def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False) -> None:
+def _should_skip(node: CodeNode, exclusions: dict) -> bool:
+    """Return True if this node should be skipped for LLM enrichment."""
+    if not exclusions:
+        return False
+
+    # Library exclusions
+    if node.kind == "import":
+        excluded_libs = {l.lower() for l in exclusions.get("libraries", [])}
+        if node.label.lower() in excluded_libs:
+            return True
+
+    # Method / function name exclusions
+    if node.kind in ("method", "function"):
+        excluded_methods = set(exclusions.get("methods", []))
+        # label is like "ClassName.method_name()" or "func_name()"
+        bare = node.label.rstrip("()").split(".")[-1]
+        if bare in excluded_methods:
+            return True
+
+    # File glob exclusions (applies to all node kinds)
+    for pattern in exclusions.get("enrich_files", []):
+        if node.file and fnmatch.fnmatch(node.file, pattern):
+            return True
+        # Filename-only match
+        if node.file and fnmatch.fnmatch(node.file.split("/")[-1], pattern):
+            return True
+        # Strip leading **/ to support patterns like "**/foo.py"
+        stripped = pattern.lstrip("*").lstrip("/")
+        if stripped and node.file and fnmatch.fnmatch(node.file, stripped):
+            return True
+
+    return False
+
+
+def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False,
+                 exclusions: dict | None = None) -> None:
     """Mutate ALL nodes in-place (including imports) with LLM-generated working summaries.
 
     Each summary covers: WHAT / WHY / IMPACT / EXTEND (code nodes) or
     WHAT / WHY / IMPACT / DECAY / VULNERABILITIES (library nodes).
+    Nodes matching the exclusions dict are skipped silently.
     """
     total = len(nodes)
     for idx, node in enumerate(nodes, 1):
         template = _PROMPTS.get(node.kind, "")
         if not template:
+            continue
+
+        if exclusions and _should_skip(node, exclusions):
+            if verbose:
+                print(f"  [{idx}/{total}] skipping {node.kind}: {node.label} (excluded)", file=sys.stderr)
             continue
 
         prompt = template.format(

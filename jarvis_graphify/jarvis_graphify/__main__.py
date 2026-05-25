@@ -5,12 +5,13 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .config import load_gate_config, create_settings
+from .config import load_gate_config, create_settings, load_exclusions
 from .scanner import scan_directory
 from .enricher import enrich_nodes
 from .graph_builder import build_graph
 from .renderer import write_graph_json, write_graph_html, write_graph_understanding
 from .integrator import run_integrate
+from .updater import update_graph
 
 OUT_DIR = "jarvis-graphify-out"
 
@@ -80,9 +81,11 @@ def _cmd_scan(args) -> int:
     print(f"  scanning : {root}")
     print(f"  output   : {out_dir}")
 
+    exclusions = load_exclusions(root)
+
     # ── 1. Scan ──────────────────────────────────────────────────────────────
     print("\n[1/3] Scanning codebase…")
-    result = scan_directory(root)
+    result = scan_directory(root, exclusions=exclusions)
     n_code  = sum(1 for n in result.nodes if n.kind != "import")
     n_libs  = sum(1 for n in result.nodes if n.kind == "import")
     n_eps   = sum(1 for n in result.nodes if n.is_entry_point)
@@ -109,7 +112,7 @@ def _cmd_scan(args) -> int:
             else:
                 detail = backend
             print(f"\n[2/3] Enriching {len(result.nodes)} nodes via {detail}…")
-            enrich_nodes(result.nodes, config, verbose=args.verbose)
+            enrich_nodes(result.nodes, config, verbose=args.verbose, exclusions=exclusions)
             failed = sum(1 for n in result.nodes if getattr(n, "enrich_error", ""))
             ok     = len(result.nodes) - failed
             print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
@@ -141,6 +144,90 @@ def _cmd_scan(args) -> int:
     return 0
 
 
+def _cmd_update(args) -> int:
+    """Incremental update — re-enrich only new or modified files."""
+    root = Path(args.path).resolve()
+    if not root.is_dir():
+        print(f"error: {root} is not a directory", file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out).resolve() if args.out else root / OUT_DIR
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    graph_json_path = out_dir / "graph.json"
+    first_run = not graph_json_path.exists()
+
+    print(f"jarvis-graphify {__version__}  update (incremental)")
+    print(f"  project: {root}")
+    print(f"  graph  : {out_dir}")
+
+    if first_run:
+        print("\n  No existing graph.json found — performing a full scan instead.")
+
+    # ── 1. Scan ──────────────────────────────────────────────────────────────
+    print("\n[1/3] Scanning codebase…")
+
+    try:
+        config = load_gate_config(root)
+    except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    exclusions = load_exclusions(root)
+
+    result, changed_files, n_enriched = update_graph(
+        root, out_dir, config, exclusions,
+        verbose=args.verbose,
+        force_libraries=args.force_libraries,
+    )
+
+    n_reused = len(result.nodes) - n_enriched
+    n_eps = sum(1 for n in result.nodes if n.is_entry_point)
+    print(f"  {len(result.nodes)} nodes · {len(result.edges)} edges · {n_eps} entry points")
+
+    # ── 2. Report changes ────────────────────────────────────────────────────
+    print("\n[2/3] Detecting changes…")
+    if first_run:
+        print(f"  First run — all {n_enriched} nodes enriched")
+    else:
+        print(f"  {len(changed_files)} file(s) changed since last graph")
+        for f in sorted(changed_files):
+            print(f"    • {f}")
+        print(f"  Reusing {n_reused} existing summaries")
+
+    backend = config.get("backend", "?")
+    if backend == "ollama":
+        model = config.get("ollama", {}).get("model", "?")
+        detail = f"ollama ({model})"
+    elif backend == "litellm":
+        model = config.get("litellm", {}).get("model", "?")
+        detail = f"litellm model={model}"
+    elif backend == "bedrock":
+        model_id = config.get("bedrock", {}).get("model_id", "?")
+        detail = f"bedrock model={model_id}"
+    else:
+        detail = backend
+
+    print(f"  Enriching {n_enriched} nodes via {detail}…")
+    failed = sum(1 for n in result.nodes if getattr(n, "enrich_error", ""))
+    ok = n_enriched - failed
+    print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
+
+    # ── 3. Rebuild graph ─────────────────────────────────────────────────────
+    print("\n[3/3] Rebuilding graph…")
+    graph = build_graph(result)
+
+    json_path = write_graph_json(graph, out_dir)
+    html_path = write_graph_html(graph, out_dir, title=root.name)
+    md_path   = write_graph_understanding(graph, out_dir, project_path=str(root))
+
+    print(f"  graph.json             → {json_path}")
+    print(f"  graph.html             → {html_path}")
+    print(f"  graph_understanding.md → {md_path}")
+    print(f"\nDone. {n_enriched} nodes updated, {n_reused} reused.")
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="jarvis-graphify",
@@ -158,6 +245,17 @@ def main(argv: list[str] | None = None) -> int:
     # ── scan (default) ───────────────────────────────────────────────────────
     p_scan = sub.add_parser("scan", help="Scan and analyse a codebase (default command)")
     _add_scan_args(p_scan)
+
+    # ── update ───────────────────────────────────────────────────────────────
+    p_update = sub.add_parser(
+        "update",
+        help="Re-enrich only new or modified files (fast incremental update)",
+    )
+    p_update.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
+    p_update.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
+    p_update.add_argument("--force-libraries", action="store_true",
+                          help="Re-enrich library summaries even if unchanged")
+    p_update.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")
 
     # ── integrate ────────────────────────────────────────────────────────────
     p_integrate = sub.add_parser(
@@ -182,7 +280,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # If the first meaningful argument isn't a known subcommand, default to "scan"
     # But let top-level flags (--version, --help) pass through to the main parser first.
-    _SUBCOMMANDS = {"setup", "scan", "integrate"}
+    _SUBCOMMANDS = {"setup", "scan", "integrate", "update"}
     _TOP_FLAGS   = {"--version", "--help", "-h"}
     argv_list = list(argv) if argv is not None else sys.argv[1:]
     first = next((a for a in argv_list if not a.startswith("-")), None)
@@ -200,6 +298,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_setup(args)
     if args.command == "scan":
         return _cmd_scan(args)
+    if args.command == "update":
+        return _cmd_update(args)
     if args.command == "integrate":
         return _cmd_integrate(args)
 
