@@ -1,6 +1,36 @@
 # jarvis-graphify
 
 > **Enriched code knowledge graph** — point it at any codebase and get an interactive graph where every node has a working summary, every library has a threat profile, and every sensitive file is flagged.
+> AI coding tools (Cursor, Claude Code, Codex) are wired in automatically — they read the graph first, cutting token usage by **10–50×** on every project query.
+
+![jarvis-graphify interactive graph](docs/assets/graph-ui.png)
+
+---
+
+## Why jarvis-graphify?
+
+Without the graph, an AI tool answers "which files handle anonymisation?" by opening dozens of source files, searching directories, and burning 20 000–100 000 tokens per question.
+
+With the graph, it reads one pre-computed file (`graph_understanding.md`) and goes straight to the exact files and line numbers — **~2 000 tokens, same answer, better reasoning**.
+
+### Token cost comparison (real project, 142-node codebase)
+
+| Approach | Files explored | Token cost |
+|----------|---------------|-----------|
+| **With jarvis-graphify graph** | graph_understanding.md + 2 targeted files | ~$0.37 for 1M tokens |
+| Without graph (raw source exploration) | 25+ files browsed | ~$0.58 for 1.7M tokens |
+
+![Claude Code using graph files](docs/assets/claude-with-graph.png)
+*Claude Code with graph loaded — pinpoints exactly which files handle anonymisation in 2 searches*
+
+![Cursor without graph](docs/assets/cursor-without-graph.png)
+*Same question without graph — explores 25+ files speculatively*
+
+![Claude billing showing low cost](docs/assets/billing.png)
+*Real billing: a full codebase scan + repeated queries costs under $1*
+
+> **Copy your 4 screenshots to `docs/assets/` with these names:**
+> `graph-ui.png`, `claude-with-graph.png`, `cursor-without-graph.png`, `billing.png`
 
 ---
 
@@ -31,9 +61,12 @@ Your codebase
      ▼
 jarvis-graphify .
      │
-     ├── graph.html             ← interactive graph (open in any browser)
-     ├── graph.json             ← full graph data with summaries
-     └── graph_understanding.md ← text report of every entity
+     ├── graph.html                    ← interactive graph (open in any browser)
+     ├── graph.json                    ← full graph data with summaries
+     ├── graph_understanding.md        ← text report of every entity
+     ├── .cursor/rules/jarvis-graphify.mdc  ← Cursor always-apply rule  ← auto-injected
+     ├── CLAUDE.md                          ← Claude Code rule           ← auto-injected
+     └── AGENTS.md                          ← Codex / OpenAI rule        ← auto-injected
 ```
 
 Every node in the graph gets a **working summary** written by your LLM:
@@ -47,7 +80,9 @@ Every node in the graph gets a **working summary** written by your LLM:
 
 Plus:
 - **⭐ Entry point detection** — `main()`, HTTP routes, CLI commands, `__main__` blocks
-- **🔴 Sensitive file detection** — credentials, tokens, PII, connection strings flagged red
+- **🔴 Sensitive file detection** — `.env`, `.yaml`, `.json`, certs, code files all scanned for secrets
+- **🤖 Auto-inject AI rules** — Cursor, Claude Code and Codex get `alwaysApply: true` rules wired in after every scan, so AI tools read the graph before touching source
+- **⚡ Incremental update** — `jarvis-graphify update` re-enriches only changed files; unchanged summaries are reused
 - **Traversal paths** — click any entry point and walk the graph node-by-node with breadcrumb trail
 - **Zero cloud dependency option** — works fully offline with a local Ollama model
 
@@ -492,6 +527,57 @@ graph_builder  → assembles nodes + edges, BFS traversal from each entry point
 
 renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 ```
+
+---
+
+## Changelog
+
+### v1.2.0 — Auto-integrate + stronger AI rules + secret scanning for all file types
+
+**Auto-inject always-apply rules**
+- `jarvis-graphify .` now automatically injects always-apply rules into Cursor (`.cursor/rules/jarvis-graphify.mdc`), Claude Code (`CLAUDE.md`), and Codex (`AGENTS.md`) at the end of every scan — no separate `integrate` step needed
+- Rules are re-stamped after every `update` too, keeping entry points and stats current
+- Skip with `--no-integrate` if you manage your own IDE rules
+
+**Stronger AI workflow rules**
+- Cursor rule: `alwaysApply: true` with a mandatory 4-step workflow (Orient → Pinpoint → Open only those files → Act) and a clear token cost comparison (~2 000 vs 20 000–100 000)
+- Claude Code + Codex rules updated to match — same prescriptive steps, same token guidance
+- Entry points and sensitive files listed inside the rules so AI tools know the system boundaries without reading source
+
+**Secret scanning for non-code files**
+- `.env`, `.env.local`, `.env.production` (and all `.env.*` variants) are now scanned for secrets
+- `.yaml`, `.yml`, `.json`, `.toml`, `.ini`, `.cfg`, `.pem`, `.key`, `.cer`, `.xml` and more are scanned
+- Files over 512 KB (e.g. `package-lock.json`) are skipped automatically
+- Example/template files (`*.example`, `*.sample`, `*.stub`, etc.) are excluded — they're meant to be committed
+- These file types appear as red nodes in the graph only when a finding is detected
+
+**Exclusions**
+- `exclude.libraries` in `settings.json` — skip LLM enrichment for stdlib / noise imports
+- `exclude.methods` — skip enrichment for boilerplate methods (`__init__`, `__str__`, etc.)
+- `exclude.enrich_files` — glob patterns to skip enrichment entirely for matching files
+- `exclude.sensitivity_files` — glob patterns to skip secret scanning for test fixtures, generated files, etc.
+
+**Incremental update**
+- `jarvis-graphify update` — re-enriches only files modified since the last graph; reuses all other summaries
+- `--force-libraries` to also refresh library DECAY/VULNERABILITIES summaries
+- Prints a clear diff: which files changed, how many nodes updated vs reused
+
+---
+
+### v1.1.0
+- Collapsible sidebar panels (entry points, sensitive files) with count badges
+- Two-tab node detail (Details / ⚡ Flow)
+- Execution flow tab: numbered path from entry point to exit with connector lines
+- `jarvis-graphify integrate` command — inject rules into Cursor, Claude Code, Codex
+- `jarvis-graphify integrate --cursor / --claude / --codex` — individual targets
+
+### v1.0.0
+- Initial release: scan, enrich, render pipeline
+- Python AST scanner + JS/TS/Java/Go regex scanner
+- Ollama, LiteLLM, AWS Bedrock backends
+- Sensitive data detection in code files
+- Entry point detection (routes, CLI, main)
+- Interactive vis.js graph with sidebar
 
 ---
 

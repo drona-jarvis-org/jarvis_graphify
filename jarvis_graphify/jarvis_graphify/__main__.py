@@ -15,6 +15,12 @@ from .updater import update_graph
 
 OUT_DIR = "jarvis-graphify-out"
 
+_INTEGRATE_LABELS = {
+    "cursor": ".cursor/rules/jarvis-graphify.mdc",
+    "claude": "CLAUDE.md",
+    "codex":  "AGENTS.md",
+}
+
 
 def _cmd_setup(args) -> int:
     """Create jarvis-graphify-in/settings.json in the current (or given) directory."""
@@ -37,7 +43,7 @@ def _cmd_setup(args) -> int:
 
 
 def _cmd_integrate(args) -> int:
-    """Create/update IDE rules that deep-integrate graph outputs into Cursor, Claude Code, Codex."""
+    """Create/update IDE rules — Cursor, Claude Code, Codex."""
     root = Path(args.path).resolve()
     if not root.is_dir():
         print(f"error: {root} is not a directory", file=sys.stderr)
@@ -52,19 +58,33 @@ def _cmd_integrate(args) -> int:
 
     print(f"jarvis-graphify {__version__}  integrate")
     print(f"  project: {root}\n")
-    labels = {"cursor": "Cursor (.cursor/rules/jarvis-graphify.mdc)",
-              "claude": "Claude Code (CLAUDE.md)",
-              "codex":  "Codex / OpenAI Agents (AGENTS.md)"}
     for tool, path in results:
-        print(f"  ✓ {labels.get(tool, tool)}")
+        label = _INTEGRATE_LABELS.get(tool, tool)
+        print(f"  ✓ {label}")
         print(f"    → {path}")
     print()
-    print("Each AI tool will now always consult the jarvis-graphify knowledge graph")
-    print("before reading raw source — lower token cost, richer project context.")
-    print()
-    print("Regenerate graph then re-run integrate after code changes:")
-    print("  jarvis-graphify .  &&  jarvis-graphify integrate")
+    print("AI tools will now always read the knowledge graph before exploring source.")
+    print("Regenerate after code changes:  jarvis-graphify update")
     return 0
+
+
+def _run_auto_integrate(root: Path, args) -> None:
+    """Auto-inject always-apply rules at the end of scan / update (unless --no-integrate)."""
+    if getattr(args, "no_integrate", False):
+        return
+    print("\n[auto] Injecting always-apply rules (Cursor · Claude Code · Codex)…")
+    try:
+        results = run_integrate(root)
+        for tool, path in results:
+            try:
+                rel = path.relative_to(root)
+            except ValueError:
+                rel = path
+            print(f"  ✓ {_INTEGRATE_LABELS.get(tool, tool)}  → {rel}")
+        print("  AI tools will always read the graph before touching source.")
+        print("  Skip next time with:  --no-integrate")
+    except Exception as exc:
+        print(f"  ⚠ integrate skipped: {exc}", file=sys.stderr)
 
 
 def _cmd_scan(args) -> int:
@@ -140,6 +160,10 @@ def _cmd_scan(args) -> int:
         print(f"  ⚠ sensitive  : {n_sensitive} file(s) with hardcoded credentials / PII detected")
     else:
         print(f"  sensitive    : 0 ✓")
+
+    # ── Auto-integrate: inject always-apply rules into Cursor / Claude / Codex ─
+    _run_auto_integrate(root, args)
+
     print("\nDone. Open graph.html in your browser to explore.")
     return 0
 
@@ -224,7 +248,12 @@ def _cmd_update(args) -> int:
     print(f"  graph.json             → {json_path}")
     print(f"  graph.html             → {html_path}")
     print(f"  graph_understanding.md → {md_path}")
-    print(f"\nDone. {n_enriched} nodes updated, {n_reused} reused.")
+    print(f"\n  {n_enriched} nodes updated · {n_reused} reused")
+
+    # ── Auto-integrate: inject always-apply rules into Cursor / Claude / Codex ─
+    _run_auto_integrate(root, args)
+
+    print("\nDone.")
     return 0
 
 
@@ -255,31 +284,32 @@ def main(argv: list[str] | None = None) -> int:
     p_update.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
     p_update.add_argument("--force-libraries", action="store_true",
                           help="Re-enrich library summaries even if unchanged")
+    p_update.add_argument("--no-integrate", action="store_true",
+                          help="Skip auto-injection of Cursor / Claude / Codex rules")
     p_update.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")
 
     # ── integrate ────────────────────────────────────────────────────────────
     p_integrate = sub.add_parser(
         "integrate",
-        help="Create IDE rules so Cursor / Claude Code / Codex always use the knowledge graph",
+        help="Manually inject always-apply rules into Cursor / Claude Code / Codex",
     )
     p_integrate.add_argument(
         "path", nargs="?", default=".", help="Project directory (default: .)"
     )
     p_integrate.add_argument(
         "--cursor", action="store_true",
-        help="Create .cursor/rules/jarvis-graphify.mdc (Cursor)",
+        help="Update .cursor/rules/jarvis-graphify.mdc only",
     )
     p_integrate.add_argument(
         "--claude", action="store_true",
-        help="Append/update jarvis-graphify section in CLAUDE.md (Claude Code)",
+        help="Update CLAUDE.md only",
     )
     p_integrate.add_argument(
         "--codex", action="store_true",
-        help="Create/update AGENTS.md (OpenAI Codex / Agents SDK)",
+        help="Update AGENTS.md only",
     )
 
     # If the first meaningful argument isn't a known subcommand, default to "scan"
-    # But let top-level flags (--version, --help) pass through to the main parser first.
     _SUBCOMMANDS = {"setup", "scan", "integrate", "update"}
     _TOP_FLAGS   = {"--version", "--help", "-h"}
     argv_list = list(argv) if argv is not None else sys.argv[1:]
@@ -311,6 +341,8 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("path", nargs="?", default=".", help="Directory to analyse (default: .)")
     p.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
     p.add_argument("--no-enrich", action="store_true", help="Skip LLM enrichment")
+    p.add_argument("--no-integrate", action="store_true",
+                   help="Skip auto-injection of Cursor / Claude / Codex rules")
     p.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")
 
 

@@ -6,7 +6,7 @@ long_description = readme.read_text() if readme.exists() else ""
 
 setup(
     name="jarvis-graphify",
-    version="1.0.0",
+    version="1.2.0",
     author="Jarvis Team",
     description="Enriched code knowledge graph — working summaries per node + library vulnerability analysis",
     long_description=long_description,
