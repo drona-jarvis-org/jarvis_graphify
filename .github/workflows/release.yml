@@ -14,8 +14,6 @@ jobs:
         include:
           - os: macos-14          # Apple Silicon (arm64)
             asset_name: jarvis-graphify-macos-arm64
-          - os: macos-13          # Intel (x86_64)
-            asset_name: jarvis-graphify-macos-x86_64
           - os: ubuntu-22.04
             asset_name: jarvis-graphify-linux-x86_64
           - os: windows-latest
@@ -184,6 +182,5 @@ jobs:
             --title "jarvis-graphify $VERSION" \
             --notes-file /tmp/release_notes.md \
             artifacts/jarvis-graphify-macos-arm64/jarvis-graphify-macos-arm64 \
-            artifacts/jarvis-graphify-macos-x86_64/jarvis-graphify-macos-x86_64 \
             artifacts/jarvis-graphify-linux-x86_64/jarvis-graphify-linux-x86_64 \
             "artifacts/jarvis-graphify-windows-x86_64/jarvis-graphify-windows-x86_64.exe"
