@@ -62,8 +62,11 @@ Your codebase
 jarvis-graphify .
      │
      ├── graph.html                    ← interactive graph (open in any browser)
-     ├── graph.json                    ← full graph data with summaries
+     ├── graph.json                    ← full graph data with summaries + scan_meta
      ├── graph_understanding.md        ← text report of every entity
+     ├── feedback.md                   ← per-scan feedback template
+     ├── project_meta.json             ← project uuid + versioned scan history
+     ├── history/<project>_v<N>/       ← snapshot of every scan version
      ├── .cursor/rules/jarvis-graphify.mdc  ← Cursor always-apply rule  ← auto-injected
      ├── CLAUDE.md                          ← Claude Code rule           ← auto-injected
      └── AGENTS.md                          ← Codex / OpenAI rule        ← auto-injected
@@ -97,14 +100,41 @@ curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis-graphify-re
 source ~/.zshrc
 ```
 
-### 2 · Create config in your project
+### 2 · Choose a mode
+
+The installer offers to run this right after installing the binary. You can rerun it
+any time:
 
 ```bash
 cd /path/to/your-project
-jarvis-graphify setup
+jarvis-graphify configure        # (setup is an alias of the same flow)
 ```
 
-This creates `jarvis-graphify-in/settings.json`. Edit it to set your LLM backend (see below).
+You'll be asked to pick one of four modes:
+
+| # | Mode | Who does the enrichment | Data privacy |
+|---|------|------------------------|--------------|
+| 1 | `custom_intelligence` | Your own model — you're then asked which backend: `jarvis_server` (url + key), `litellm` for any OpenAI-style hosted model (url + key + model), or `ollama` (url + key + model) | Code goes only to the endpoint **you** control |
+| 2 | `claude` | Claude Code — installs `/jarvis-graphify-scan` and `/jarvis-graphify-update` skills into `.claude/skills/` | ⚠ **sensitive data in the project goes to Anthropic** |
+| 3 | `cursor` | Cursor's AI — installs scan + update rules into `.cursor/rules/` | ⚠ **sensitive data in the project goes to Cursor** |
+| 4 | `codex` | Codex / OpenAI Agents — scan + update workflow injected into `AGENTS.md` | ⚠ **sensitive data in the project goes to OpenAI** |
+
+Modes 2–4 show an explicit caution and require confirmation (`--yes` in scripts):
+the AI assistant reads your source files, so project code — including any secrets
+accidentally present — leaves your machine. If the project must stay private, use
+`custom_intelligence`.
+
+Non-interactive examples:
+
+```bash
+jarvis-graphify configure --mode claude --yes
+jarvis-graphify configure --mode jarvis_server --url https://jarvis.example.com --key JRV-KEY-123
+jarvis-graphify configure --mode litellm --url http://127.0.0.1:8000/v1 --key sk-local --model_name llama-3.1-8b
+jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --key '' --model_name qwen3:4b
+```
+
+For `custom_intelligence`, the answers are written to `jarvis-graphify-in/settings.json`
+(you can still edit it by hand — see below).
 
 ### 3 · Run
 
@@ -118,7 +148,36 @@ xdg-open jarvis-graphify-out/graph.html # Linux
 
 ## LLM backends
 
-Set `"backend"` in `jarvis-graphify-in/settings.json` to one of: `ollama` · `litellm` · `bedrock`
+Set `"backend"` in `jarvis-graphify-in/settings.json` to one of:
+`jarvis_server` · `ollama` · `litellm` · `bedrock` — or just run `jarvis-graphify configure`
+and answer the questions.
+
+---
+
+### Option 0 — Jarvis server (url + key)
+
+Your Jarvis server hosts the model (OpenAI-compatible endpoint at
+`<url>/api/v1/llm/chat/completions`) — no model name needed, the server decides.
+The same url + key are automatically saved as the **push target**, so scan results
+upload to the same server.
+
+```bash
+jarvis-graphify configure --mode jarvis_server --url https://jarvis.example.com --key JRV-KEY-123
+```
+
+```json
+{
+  "llm": {
+    "backend": "jarvis_server",
+    "jarvis_server": {
+      "url": "https://jarvis.example.com",
+      "api_key": "JRV-KEY-123",
+      "model": "",
+      "ssl_verify": true
+    }
+  }
+}
+```
 
 ---
 
@@ -269,32 +328,121 @@ pip install boto3
 
 ## All commands
 
+Every command, every flag, with examples.
+
+### `jarvis-graphify configure` — guided config (also runs at install time)
+
+Same flow the installer runs: pick a **mode**, and for `custom_intelligence` pick a
+**backend** and enter its connection details. `setup` is an alias of the same flow.
+
 ```bash
-# ── Full scan ────────────────────────────────────────────────────────────────
+jarvis-graphify configure                # fully interactive (mode → backend → url/key/model)
+jarvis-graphify --configure              # flag form — identical
+
+# custom_intelligence backends, non-interactive:
+jarvis-graphify configure --mode jarvis_server --url https://jarvis.example.com --key JRV-KEY-123
+                                         # Jarvis server hosts the model (url + key);
+                                         # also becomes the push target for scan results
+jarvis-graphify configure --mode litellm --url http://127.0.0.1:8000/v1 --key sk-local --model_name llama-3.1-8b
+                                         # any model hosted OpenAI-style, local or remote
+                                         # (vLLM, LM Studio, LiteLLM proxy, OpenRouter, Azure…)
+jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --key '' --model_name qwen3:4b
+                                         # local Ollama (key optional)
+
+# AI-assisted modes (the assistant performs the scan — caution shown + confirmation):
+jarvis-graphify configure --mode claude --yes   # Claude Code skills → .claude/skills/
+jarvis-graphify configure --mode cursor --yes   # Cursor rules      → .cursor/rules/
+jarvis-graphify configure --mode codex  --yes   # Codex workflow    → AGENTS.md
+
+jarvis-graphify configure --force        # overwrite an existing settings.json
+```
+
+| Flag | Meaning |
+|------|---------|
+| `--mode` | `custom_intelligence` \| `claude` \| `cursor` \| `codex` — or a backend name (`jarvis_server` / `litellm` / `ollama`) as shorthand for custom |
+| `--backend` | backend for custom mode (alternative to the `--mode` shorthand) |
+| `--url` | backend / Jarvis server URL |
+| `--key` (alias `--api-key`) | API key — pass `''` for none (e.g. local Ollama) |
+| `--model_name` (alias `--model`) | model name — required for `litellm` / `ollama`, optional for `jarvis_server` |
+| `--yes` | accept the sensitive-data caution for AI modes (non-interactive) |
+| `--force` | overwrite existing config |
+
+### `jarvis-graphify setup` — same flow as `configure`
+
+```bash
+jarvis-graphify setup                    # interactive mode picker + backend questions
+jarvis-graphify setup --mode claude --yes
+jarvis-graphify setup --force
+```
+
+### `jarvis-graphify [scan]` — full scan (default command)
+
+```bash
 jarvis-graphify .                        # full scan — current directory
 jarvis-graphify /path/to/project         # scan any directory
-jarvis-graphify . --no-enrich            # structure + sensitive detection only (no LLM)
+jarvis-graphify scan .                   # explicit subcommand form
+jarvis-graphify . --no-enrich            # structure + secrets only, no LLM calls
+                                         # (AI modes use this as step 1 — no version assigned)
+jarvis-graphify . --no-integrate         # don't (re)write Cursor/Claude/Codex rules
 jarvis-graphify . --out /tmp/my-graph    # custom output directory
 jarvis-graphify . -v                     # verbose — show each node as enriched
+```
 
-# ── Incremental update ───────────────────────────────────────────────────────
+Each enriched scan: bumps the version (`<project>_vN`), writes `graph.json` /
+`graph.html` / `graph_understanding.md` / `feedback.md`, appends scan metadata
+(uuid, datetime, user, machine IP, path) to `project_meta.json`, snapshots to
+`history/<project>_vN/`, and pushes to the Jarvis server when configured.
+
+### `jarvis-graphify update` — incremental (only changed files)
+
+```bash
 jarvis-graphify update                   # re-enrich only new/modified files (fast)
 jarvis-graphify update /path/to/project  # update a specific project
+jarvis-graphify update --no-enrich       # reuse summaries; leave changed nodes empty (AI modes)
 jarvis-graphify update --force-libraries # also re-enrich library summaries
+jarvis-graphify update --no-integrate    # skip rule injection
 jarvis-graphify update -v                # verbose — show which nodes are updated
+```
 
-# ── Config + IDE integration ─────────────────────────────────────────────────
-jarvis-graphify scan .                   # explicit subcommand form
-jarvis-graphify setup                    # create config in current directory
-jarvis-graphify setup --force            # overwrite existing config
+### `jarvis-graphify render` — finalise a scan from graph.json (AI modes)
 
-jarvis-graphify integrate                # wire graph into all AI tools (Cursor + Claude Code + Codex)
+```bash
+jarvis-graphify render .                 # re-render html/md/feedback from graph.json,
+                                         # assign the next version, record metadata,
+                                         # push to the Jarvis server
+jarvis-graphify render . --out /tmp/out --no-integrate
+```
+
+### `jarvis-graphify server-config` — Jarvis server push target
+
+```bash
+jarvis-graphify server-config --url https://jarvis.example.com --api-key JRV-KEY-123
+jarvis-graphify --server-config --url https://jarvis.example.com --api-key JRV-KEY-123   # flag form
+jarvis-graphify server-config --no-ssl-verify --url https://jarvis.internal --api-key K  # self-signed certs
+jarvis-graphify server-config --show     # show current config (key masked)
+jarvis-graphify server-config --clear    # stop pushing
+```
+
+Stored at `~/.jarvis-graphify/server.json` (chmod 600). Once set, every
+scan / update / render POSTs scan metadata and PUTs every output file to
+`/api/v1/projects/<project_uuid>/scans/<project>_vN/files/<name>` — a separate
+folder per project on the server.
+
+### `jarvis-graphify integrate` — (re)write AI-tool rules manually
+
+```bash
+jarvis-graphify integrate                # all three: Cursor + Claude Code + Codex
 jarvis-graphify integrate --cursor       # Cursor only  → .cursor/rules/jarvis-graphify.mdc
 jarvis-graphify integrate --claude       # Claude Code  → CLAUDE.md
 jarvis-graphify integrate --codex        # Codex / OpenAI Agents → AGENTS.md
+```
 
+### Misc
+
+```bash
 jarvis-graphify --version
 jarvis-graphify --help
+jarvis-graphify <command> --help         # per-command help
 ```
 
 ---
@@ -531,6 +679,51 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 ---
 
 ## Changelog
+
+### v1.2.0 (refresh) — Setup modes, guided configure, versioned scans, scan metadata, Jarvis server push
+
+**Guided configure (`jarvis-graphify configure`, also runs at install time)**
+- Mode picked at install: `custom_intelligence` / `claude` / `cursor` / `codex`
+- `custom_intelligence` then asks for a backend: `jarvis_server` (url + key),
+  `litellm` — any model hosted OpenAI-style locally or remotely (url + key + model),
+  or `ollama` (url + key + model)
+- `jarvis_server` backend also becomes the push target for scan results
+- Fully scriptable: `jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --model_name qwen3:4b`
+
+**Four setup modes (`jarvis-graphify setup`)**
+- `custom_intelligence` — your own LLM does the enrichment (previous behaviour)
+- `claude` / `cursor` / `codex` — the AI assistant itself performs scan + update:
+  scan & update skills/rules are installed into `.claude/skills/`, `.cursor/rules/`,
+  or `AGENTS.md`; each shows an explicit caution that **sensitive project data goes
+  to Anthropic / Cursor / OpenAI** and requires confirmation (`--yes` for scripts)
+- AI modes are token-optimised: structure comes from `--no-enrich` (zero AI reads),
+  the AI fills only empty summaries (one read per file), then `jarvis-graphify render`
+  regenerates all outputs
+
+**Token-optimised enrichment (all modes)**
+- README*, CHANGELOG*, LICENSE*, `docs/**`, `*.md`/`*.rst`/`*.txt`, lockfiles
+  (`package-lock.json`, `poetry.lock`, `Cargo.lock`, `go.sum`, …) and non-code
+  file nodes are never sent to the LLM
+
+**Versioned scans + feedback**
+- Every scan gets an incremented version tag `<project>_v<N>`
+- Outputs snapshot to `jarvis-graphify-out/history/<project>_v<N>/`
+- New `feedback.md` per scan — record wrong summaries, missed entities,
+  false-positive sensitive findings; versioned and pushed with the scan
+
+**Scan metadata (`project_meta.json`)**
+- Project name, stable project UUID (created on first scan), creation date,
+  project folder path, machine username, machine IP, last scan datetime
+- Every scan appends an entry with version, datetime, user, IP, and graph stats
+- The same block is embedded in `graph.json` as `scan_meta`
+
+**Jarvis server push (`jarvis-graphify server-config`)**
+- `jarvis-graphify server-config --url <URL> --api-key <KEY>` (stored at
+  `~/.jarvis-graphify/server.json`, chmod 600)
+- Once set, every scan / update / render pushes scan metadata plus every output
+  file to the server into a per-project folder keyed by `project_uuid`
+- New `render` command for AI modes: re-render html/md/feedback from graph.json,
+  assign the version, record metadata, push
 
 ### v1.2.0 — Auto-integrate + stronger AI rules + secret scanning for all file types
 

@@ -78,32 +78,69 @@ jarvis-graphify --version
 
 ---
 
-## Setup — create your config
+## Configure — mode + backend (asked at install time)
 
-Run this **once per project** (or once globally in your home folder):
+The installer offers to run this right after installing the binary. Rerun any time:
 
 ```bash
-# macOS / Linux
 cd /path/to/your-project
-jarvis-graphify setup
-
-# Windows
-cd C:\path\to\your-project
-jarvis-graphify setup
+jarvis-graphify configure        # setup is an alias of the same flow
 ```
 
-This creates:
+**Step 1 — pick a mode:**
+
+| # | Mode | Who does the enrichment | Data privacy |
+|---|------|------------------------|--------------|
+| 1 | `custom_intelligence` | Your own model (step 2 below) | Code stays with the endpoint you control |
+| 2 | `claude` | Claude Code — scan + update skills installed in `.claude/skills/` | ⚠ **sensitive project data goes to Anthropic** |
+| 3 | `cursor` | Cursor's AI — rules installed in `.cursor/rules/` | ⚠ **sensitive project data goes to Cursor** |
+| 4 | `codex` | Codex — workflow injected into `AGENTS.md` | ⚠ **sensitive project data goes to OpenAI** |
+
+**Step 2 — for `custom_intelligence`, pick a backend:**
+
+| Backend | You're asked for | Notes |
+|---------|-----------------|-------|
+| `jarvis_server` | url + key | Jarvis server hosts the model; same url + key also become the scan push target |
+| `litellm` | url + key + model | Any model hosted OpenAI-style, local or remote (vLLM, LM Studio, LiteLLM proxy, OpenRouter, Azure…) |
+| `ollama` | url + key (optional) + model | Local Ollama server |
+
+Non-interactive (flags do the same flow):
+
+```bash
+jarvis-graphify configure --mode jarvis_server --url https://jarvis.example.com --key JRV-KEY-123
+jarvis-graphify configure --mode litellm --url http://127.0.0.1:8000/v1 --key sk-local --model_name llama-3.1-8b
+jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --key '' --model_name qwen3:4b
+jarvis-graphify configure --mode claude --yes      # accept the sensitive-data caution
+```
+
+Answers land in:
 ```
 your-project/
 └── jarvis-graphify-in/
-    └── settings.json      ← edit this with your LLM backend details
+    └── settings.json      ← editable by hand any time
 ```
 
 ---
 
-## Configure your LLM backend
+## Configure your LLM backend by hand (optional)
 
 Open `jarvis-graphify-in/settings.json` and set your backend:
+
+### Option 0 — Jarvis server (url + key)
+
+```json
+{
+  "llm": {
+    "backend": "jarvis_server",
+    "jarvis_server": {
+      "url": "https://jarvis.example.com",
+      "api_key": "JRV-KEY-123",
+      "model": "",
+      "ssl_verify": true
+    }
+  }
+}
+```
 
 ### Option A — Ollama (local, no internet, no API key)
 
@@ -168,8 +205,11 @@ Output is written to `jarvis-graphify-out/` inside your project:
 | File | What it is |
 |------|-----------|
 | `graph.html` | Interactive graph — open in any browser |
-| `graph.json` | Full graph data (nodes, edges, summaries, traversals) |
+| `graph.json` | Full graph data (nodes, edges, summaries, traversals, scan_meta) |
 | `graph_understanding.md` | Full text report of every entity |
+| `feedback.md` | Per-scan feedback template |
+| `project_meta.json` | Project uuid + versioned scan history (datetime, user, machine IP) |
+| `history/<project>_vN/` | Snapshot of every scan version |
 
 ### Open the graph
 
@@ -188,10 +228,14 @@ start jarvis-graphify-out\graph.html
 
 ## All commands
 
-### Setup
+### Configure / setup (same flow)
 ```bash
-jarvis-graphify setup                    # create config in current directory
-jarvis-graphify setup /path/to/project  # create config in a specific directory
+jarvis-graphify configure                # interactive: mode → backend → url/key/model
+jarvis-graphify --configure              # flag form — identical
+jarvis-graphify configure --mode jarvis_server --url https://jarvis.example.com --key JRV-KEY-123
+jarvis-graphify configure --mode litellm --url http://127.0.0.1:8000/v1 --key sk-local --model_name llama-3.1-8b
+jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --key '' --model_name qwen3:4b
+jarvis-graphify configure --mode claude --yes   # or cursor / codex — AI performs the scan
 jarvis-graphify setup --force            # overwrite existing config
 ```
 
@@ -199,18 +243,38 @@ jarvis-graphify setup --force            # overwrite existing config
 ```bash
 jarvis-graphify .                        # scan current directory (full run)
 jarvis-graphify /path/to/project         # scan any directory
-jarvis-graphify . --no-enrich            # scan only — no LLM calls (fast, structure + sensitive detection)
+jarvis-graphify . --no-enrich            # structure + secrets only, no LLM (AI-mode step 1)
+jarvis-graphify . --no-integrate         # skip Cursor/Claude/Codex rule injection
 jarvis-graphify . --out /tmp/my-graph    # write output to a custom directory
 jarvis-graphify . -v                     # verbose — show each node being enriched
-jarvis-graphify . --version              # print version
-jarvis-graphify . --help                 # show all options
 ```
 
-### Subcommand form (same as above)
+### Incremental update
 ```bash
-jarvis-graphify scan .
-jarvis-graphify scan /path/to/project --no-enrich
-jarvis-graphify scan . --out /tmp/out -v
+jarvis-graphify update .                 # re-enrich only new/modified files (fast)
+jarvis-graphify update . --no-enrich     # reuse summaries; leave changed nodes empty (AI modes)
+jarvis-graphify update . --force-libraries
+```
+
+### Render (AI-assisted modes)
+```bash
+jarvis-graphify render .                 # re-render outputs from graph.json,
+                                         # assign version <project>_vN, push to server
+```
+
+### Jarvis server push
+```bash
+jarvis-graphify server-config --url https://jarvis.example.com --api-key JRV-KEY-123
+jarvis-graphify server-config --show     # current config (key masked)
+jarvis-graphify server-config --clear    # stop pushing
+```
+
+### IDE integration + misc
+```bash
+jarvis-graphify integrate                # rewrite rules for Cursor + Claude Code + Codex
+jarvis-graphify integrate --cursor       # one tool only (--claude / --codex too)
+jarvis-graphify --version
+jarvis-graphify --help
 ```
 
 ---

@@ -1,6 +1,7 @@
 """jarvis-graphify CLI"""
 from __future__ import annotations
 import argparse
+import json
 import sys
 from pathlib import Path
 
@@ -9,9 +10,19 @@ from .config import load_gate_config, create_settings, load_exclusions
 from .scanner import scan_directory
 from .enricher import enrich_nodes
 from .graph_builder import build_graph
-from .renderer import write_graph_json, write_graph_html, write_graph_understanding
+from .renderer import (
+    write_graph_json, write_graph_html, write_graph_understanding, write_feedback_md,
+)
 from .integrator import run_integrate
 from .updater import update_graph
+from .metadata import (
+    META_FILE, load_project_meta, record_scan, scan_meta_block, snapshot_outputs,
+)
+from .server import (
+    save_server_config, load_server_config, clear_server_config, config_path, push_scan,
+)
+from .modes import MODES
+from .configure import BACKENDS, run_configure
 
 OUT_DIR = "jarvis-graphify-out"
 
@@ -22,25 +33,24 @@ _INTEGRATE_LABELS = {
 }
 
 
-def _cmd_setup(args) -> int:
-    """Create jarvis-graphify-in/settings.json in the current (or given) directory."""
-    target = Path(args.path).resolve() if hasattr(args, "path") and args.path else Path.cwd()
-    force  = getattr(args, "force", False)
-    try:
-        p = create_settings(target, force=force)
-        print(f"✓ Created: {p}")
-        print()
-        print("Next steps:")
-        print(f"  1. Edit {p}")
-        print('     • Set "backend" to "ollama" or "litellm"')
-        print('     • Fill in your model name and endpoint / API key')
-        print(f"  2. Run:  jarvis-graphify .")
-    except FileExistsError as exc:
-        print(f"Config already exists: {exc}")
-        print("Use --force to overwrite:  jarvis-graphify setup --force")
-        return 1
-    return 0
+# ── setup / configure ─────────────────────────────────────────────────────────
 
+def _cmd_configure(args) -> int:
+    """Guided config: mode → (custom) backend → url / key / model."""
+    target = Path(args.path).resolve() if getattr(args, "path", None) else Path.cwd()
+    return run_configure(
+        target,
+        mode=getattr(args, "mode", None),
+        backend=getattr(args, "backend", None),
+        url=getattr(args, "url", None),
+        key=getattr(args, "key", None),
+        model=getattr(args, "model_name", None),
+        assume_yes=getattr(args, "yes", False),
+        force=getattr(args, "force", False),
+    )
+
+
+# ── integrate ─────────────────────────────────────────────────────────────────
 
 def _cmd_integrate(args) -> int:
     """Create/update IDE rules — Cursor, Claude Code, Codex."""
@@ -86,6 +96,66 @@ def _run_auto_integrate(root: Path, args) -> None:
     except Exception as exc:
         print(f"  ⚠ integrate skipped: {exc}", file=sys.stderr)
 
+
+# ── shared output pipeline ────────────────────────────────────────────────────
+
+def _finalise_outputs(root: Path, out_dir: Path, graph: dict, scan_type: str):
+    """Version + metadata + render + snapshot + optional server push.
+
+    Every finalised scan gets an incremented version (<project>_v<N>), its
+    metadata appended to project_meta.json, a feedback.md, a snapshot under
+    history/<version_tag>/, and — when server-config is set — a push of the
+    metadata and every output file to the Jarvis server.
+    """
+    meta = load_project_meta(root, out_dir)
+    entry = record_scan(meta, out_dir, graph, scan_type=scan_type)
+    graph["scan_meta"] = scan_meta_block(meta, entry)
+
+    json_path = write_graph_json(graph, out_dir)
+    html_path = write_graph_html(graph, out_dir, title=root.name)
+    md_path   = write_graph_understanding(graph, out_dir, project_path=str(root))
+    fb_path   = write_feedback_md(out_dir, meta, entry)
+
+    hist_dir = snapshot_outputs(out_dir, entry["version_tag"],
+                                [json_path, html_path, md_path, fb_path])
+
+    print(f"\n  version                → {entry['version_tag']}")
+    print(f"  graph.json             → {json_path}")
+    print(f"  graph.html             → {html_path}")
+    print(f"  graph_understanding.md → {md_path}")
+    print(f"  feedback.md            → {fb_path}")
+    print(f"  project_meta.json      → {out_dir / META_FILE}")
+    print(f"  snapshot               → {hist_dir}")
+
+    server_cfg = load_server_config()
+    if server_cfg:
+        print(f"\n[push] Jarvis server: {server_cfg['url']}")
+        try:
+            lines = push_scan(server_cfg, meta, entry,
+                              [json_path, html_path, md_path, fb_path,
+                               out_dir / META_FILE])
+            for line in lines:
+                print(f"  {line}")
+        except Exception as exc:
+            print(f"  ⚠ push failed (scan kept locally): {exc}", file=sys.stderr)
+
+    return entry
+
+
+def _write_intermediate(root: Path, out_dir: Path, graph: dict) -> None:
+    """--no-enrich structure pass: write outputs without consuming a version.
+    The version is assigned when `jarvis-graphify render` finalises the scan."""
+    json_path = write_graph_json(graph, out_dir)
+    html_path = write_graph_html(graph, out_dir, title=root.name)
+    md_path   = write_graph_understanding(graph, out_dir, project_path=str(root))
+    print(f"\n  graph.json             → {json_path}")
+    print(f"  graph.html             → {html_path}")
+    print(f"  graph_understanding.md → {md_path}")
+    print("\n  Structure-only pass — no version assigned yet.")
+    print("  Fill in summaries (AI mode) then run:  jarvis-graphify render .")
+
+
+# ── scan ──────────────────────────────────────────────────────────────────────
 
 def _cmd_scan(args) -> int:
     """Main scan + enrich + render pipeline."""
@@ -145,14 +215,12 @@ def _cmd_scan(args) -> int:
     print("\n[3/3] Building graph and writing outputs…")
     graph = build_graph(result)
 
-    json_path = write_graph_json(graph, out_dir)
-    html_path = write_graph_html(graph, out_dir, title=root.name)
-    md_path   = write_graph_understanding(graph, out_dir, project_path=str(root))
-
     n_sensitive = len(graph.get("sensitive_files", []))
-    print(f"\n  graph.json             → {json_path}")
-    print(f"  graph.html             → {html_path}")
-    print(f"  graph_understanding.md → {md_path}")
+    if args.no_enrich:
+        _write_intermediate(root, out_dir, graph)
+    else:
+        _finalise_outputs(root, out_dir, graph, scan_type="scan")
+
     print(f"\n  nodes        : {len(graph['nodes'])}")
     print(f"  edges        : {len(graph['edges'])}")
     print(f"  entry points : {len(graph.get('entry_points', []))}")
@@ -167,6 +235,8 @@ def _cmd_scan(args) -> int:
     print("\nDone. Open graph.html in your browser to explore.")
     return 0
 
+
+# ── update ────────────────────────────────────────────────────────────────────
 
 def _cmd_update(args) -> int:
     """Incremental update — re-enrich only new or modified files."""
@@ -191,11 +261,13 @@ def _cmd_update(args) -> int:
     # ── 1. Scan ──────────────────────────────────────────────────────────────
     print("\n[1/3] Scanning codebase…")
 
-    try:
-        config = load_gate_config(root)
-    except FileNotFoundError as exc:
-        print(f"error: {exc}", file=sys.stderr)
-        return 1
+    config: dict = {}
+    if not args.no_enrich:
+        try:
+            config = load_gate_config(root)
+        except FileNotFoundError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 1
 
     exclusions = load_exclusions(root)
 
@@ -203,6 +275,7 @@ def _cmd_update(args) -> int:
         root, out_dir, config, exclusions,
         verbose=args.verbose,
         force_libraries=args.force_libraries,
+        enrich=not args.no_enrich,
     )
 
     n_reused = len(result.nodes) - n_enriched
@@ -212,43 +285,43 @@ def _cmd_update(args) -> int:
     # ── 2. Report changes ────────────────────────────────────────────────────
     print("\n[2/3] Detecting changes…")
     if first_run:
-        print(f"  First run — all {n_enriched} nodes enriched")
+        print(f"  First run — all {n_enriched} nodes need summaries")
     else:
         print(f"  {len(changed_files)} file(s) changed since last graph")
         for f in sorted(changed_files):
             print(f"    • {f}")
         print(f"  Reusing {n_reused} existing summaries")
 
-    backend = config.get("backend", "?")
-    if backend == "ollama":
-        model = config.get("ollama", {}).get("model", "?")
-        detail = f"ollama ({model})"
-    elif backend == "litellm":
-        model = config.get("litellm", {}).get("model", "?")
-        detail = f"litellm model={model}"
-    elif backend == "bedrock":
-        model_id = config.get("bedrock", {}).get("model_id", "?")
-        detail = f"bedrock model={model_id}"
+    if args.no_enrich:
+        print(f"  {n_enriched} node(s) left with empty summaries (--no-enrich)")
     else:
-        detail = backend
+        backend = config.get("backend", "?")
+        if backend == "ollama":
+            model = config.get("ollama", {}).get("model", "?")
+            detail = f"ollama ({model})"
+        elif backend == "litellm":
+            model = config.get("litellm", {}).get("model", "?")
+            detail = f"litellm model={model}"
+        elif backend == "bedrock":
+            model_id = config.get("bedrock", {}).get("model_id", "?")
+            detail = f"bedrock model={model_id}"
+        else:
+            detail = backend
 
-    print(f"  Enriching {n_enriched} nodes via {detail}…")
-    failed = sum(1 for n in result.nodes if getattr(n, "enrich_error", ""))
-    ok = n_enriched - failed
-    print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
+        print(f"  Enriching {n_enriched} nodes via {detail}…")
+        failed = sum(1 for n in result.nodes if getattr(n, "enrich_error", ""))
+        ok = n_enriched - failed
+        print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
 
     # ── 3. Rebuild graph ─────────────────────────────────────────────────────
     print("\n[3/3] Rebuilding graph…")
     graph = build_graph(result)
 
-    json_path = write_graph_json(graph, out_dir)
-    html_path = write_graph_html(graph, out_dir, title=root.name)
-    md_path   = write_graph_understanding(graph, out_dir, project_path=str(root))
-
-    print(f"  graph.json             → {json_path}")
-    print(f"  graph.html             → {html_path}")
-    print(f"  graph_understanding.md → {md_path}")
-    print(f"\n  {n_enriched} nodes updated · {n_reused} reused")
+    if args.no_enrich:
+        _write_intermediate(root, out_dir, graph)
+    else:
+        _finalise_outputs(root, out_dir, graph, scan_type="update")
+        print(f"\n  {n_enriched} nodes updated · {n_reused} reused")
 
     # ── Auto-integrate: inject always-apply rules into Cursor / Claude / Codex ─
     _run_auto_integrate(root, args)
@@ -256,6 +329,85 @@ def _cmd_update(args) -> int:
     print("\nDone.")
     return 0
 
+
+# ── render ────────────────────────────────────────────────────────────────────
+
+def _cmd_render(args) -> int:
+    """Re-render outputs from graph.json (used by AI modes after they fill in
+    summaries) — assigns the scan version, records metadata, pushes to server."""
+    root = Path(args.path).resolve()
+    if not root.is_dir():
+        print(f"error: {root} is not a directory", file=sys.stderr)
+        return 1
+
+    out_dir = Path(args.out).resolve() if args.out else root / OUT_DIR
+    graph_json_path = out_dir / "graph.json"
+    if not graph_json_path.exists():
+        print(f"error: {graph_json_path} not found — run a scan first:  jarvis-graphify .",
+              file=sys.stderr)
+        return 1
+
+    print(f"jarvis-graphify {__version__}  render")
+    print(f"  project: {root}")
+    print(f"  graph  : {graph_json_path}")
+
+    try:
+        graph = json.loads(graph_json_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        print(f"error: graph.json is not valid JSON — {exc}", file=sys.stderr)
+        return 1
+
+    graph.pop("scan_meta", None)  # re-stamped by _finalise_outputs
+    n_empty = sum(1 for n in graph.get("nodes", []) if not n.get("summary"))
+    if n_empty:
+        print(f"  ⚠ {n_empty} node(s) still have empty summaries")
+
+    _finalise_outputs(root, out_dir, graph, scan_type="render")
+    _run_auto_integrate(root, args)
+
+    print("\nDone.")
+    return 0
+
+
+# ── server-config ─────────────────────────────────────────────────────────────
+
+def _cmd_server_config(args) -> int:
+    """Configure the Jarvis server (url + api_key) for automatic scan push."""
+    if args.clear:
+        if clear_server_config():
+            print(f"✓ Removed {config_path()}")
+        else:
+            print("No server config to remove.")
+        return 0
+
+    if args.show:
+        cfg = load_server_config()
+        if not cfg:
+            print("No Jarvis server configured.")
+            print("Set one:  jarvis-graphify server-config --url <URL> --api-key <KEY>")
+            return 0
+        key = cfg["api_key"]
+        masked = key[:4] + "…" + key[-4:] if len(key) > 8 else "…"
+        print(f"  url        : {cfg['url']}")
+        print(f"  api_key    : {masked}")
+        print(f"  ssl_verify : {cfg.get('ssl_verify', True)}")
+        print(f"  file       : {config_path()}")
+        return 0
+
+    if not args.url or not args.api_key:
+        print("usage: jarvis-graphify server-config --url <URL> --api-key <KEY>",
+              file=sys.stderr)
+        print("       jarvis-graphify server-config --show | --clear", file=sys.stderr)
+        return 1
+
+    p = save_server_config(args.url, args.api_key, ssl_verify=not args.no_ssl_verify)
+    print(f"✓ Saved: {p}")
+    print("Every scan / update / render now pushes metadata + outputs to the Jarvis server,")
+    print("stored in a per-project folder keyed by project_uuid.")
+    return 0
+
+
+# ── entry ─────────────────────────────────────────────────────────────────────
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
@@ -266,10 +418,26 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--version", action="version", version=f"jarvis-graphify {__version__}")
     sub = parser.add_subparsers(dest="command")
 
-    # ── setup ────────────────────────────────────────────────────────────────
-    p_setup = sub.add_parser("setup", help="Create jarvis-graphify-in/settings.json config")
-    p_setup.add_argument("path", nargs="?", default=".", help="Directory to create config in (default: .)")
-    p_setup.add_argument("--force", action="store_true", help="Overwrite existing config")
+    # ── setup / configure (same flow) ────────────────────────────────────────
+    _mode_choices = list(MODES) + ["custom"] + list(BACKENDS)
+    for name, help_text in (
+        ("setup", "Choose a mode and create jarvis-graphify-in/settings.json"),
+        ("configure", "Guided config: mode → backend (jarvis_server/litellm/ollama) → url/key/model"),
+    ):
+        p_cfg = sub.add_parser(name, help=help_text)
+        p_cfg.add_argument("path", nargs="?", default=".", help="Directory to configure (default: .)")
+        p_cfg.add_argument("--mode", choices=_mode_choices,
+                           help="custom_intelligence | claude | cursor | codex — or a backend name "
+                                "(jarvis_server/litellm/ollama) as shorthand for custom_intelligence")
+        p_cfg.add_argument("--backend", choices=BACKENDS,
+                           help="Backend for custom_intelligence: jarvis_server | litellm | ollama")
+        p_cfg.add_argument("--url", help="Backend / Jarvis server URL")
+        p_cfg.add_argument("--key", "--api-key", dest="key", help="API key (use '' for none)")
+        p_cfg.add_argument("--model_name", "--model", dest="model_name",
+                           help="Model name (litellm / ollama; optional for jarvis_server)")
+        p_cfg.add_argument("--yes", action="store_true",
+                           help="Accept the sensitive-data caution for claude/cursor/codex modes")
+        p_cfg.add_argument("--force", action="store_true", help="Overwrite existing config")
 
     # ── scan (default) ───────────────────────────────────────────────────────
     p_scan = sub.add_parser("scan", help="Scan and analyse a codebase (default command)")
@@ -282,11 +450,35 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_update.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
     p_update.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
+    p_update.add_argument("--no-enrich", action="store_true",
+                          help="Reuse existing summaries; leave changed nodes empty (AI modes)")
     p_update.add_argument("--force-libraries", action="store_true",
                           help="Re-enrich library summaries even if unchanged")
     p_update.add_argument("--no-integrate", action="store_true",
                           help="Skip auto-injection of Cursor / Claude / Codex rules")
     p_update.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")
+
+    # ── render ───────────────────────────────────────────────────────────────
+    p_render = sub.add_parser(
+        "render",
+        help="Re-render html/md/feedback from graph.json, assign a scan version, push to server",
+    )
+    p_render.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
+    p_render.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
+    p_render.add_argument("--no-integrate", action="store_true",
+                          help="Skip auto-injection of Cursor / Claude / Codex rules")
+
+    # ── server-config ────────────────────────────────────────────────────────
+    p_srv = sub.add_parser(
+        "server-config",
+        help="Set the Jarvis server url + api key — scans then auto-push to the server",
+    )
+    p_srv.add_argument("--url", help="Jarvis server base URL, e.g. https://jarvis.example.com")
+    p_srv.add_argument("--api-key", help="API key for the Jarvis server")
+    p_srv.add_argument("--no-ssl-verify", action="store_true",
+                       help="Skip TLS verification (corporate / self-signed certs)")
+    p_srv.add_argument("--show", action="store_true", help="Show current server config (key masked)")
+    p_srv.add_argument("--clear", action="store_true", help="Remove the server config")
 
     # ── integrate ────────────────────────────────────────────────────────────
     p_integrate = sub.add_parser(
@@ -309,10 +501,14 @@ def main(argv: list[str] | None = None) -> int:
         help="Update AGENTS.md only",
     )
 
-    # If the first meaningful argument isn't a known subcommand, default to "scan"
-    _SUBCOMMANDS = {"setup", "scan", "integrate", "update"}
-    _TOP_FLAGS   = {"--version", "--help", "-h"}
     argv_list = list(argv) if argv is not None else sys.argv[1:]
+    # Convenience flag forms: --server-config / --configure work like subcommands
+    _FLAG_ALIASES = {"--server-config": "server-config", "--configure": "configure"}
+    argv_list = [_FLAG_ALIASES.get(a, a) for a in argv_list]
+
+    # If the first meaningful argument isn't a known subcommand, default to "scan"
+    _SUBCOMMANDS = {"setup", "configure", "scan", "integrate", "update", "render", "server-config"}
+    _TOP_FLAGS   = {"--version", "--help", "-h"}
     first = next((a for a in argv_list if not a.startswith("-")), None)
     has_top_flag = bool(set(argv_list) & _TOP_FLAGS)
     if not has_top_flag and (first is None or first not in _SUBCOMMANDS):
@@ -324,12 +520,16 @@ def main(argv: list[str] | None = None) -> int:
         parser.print_help()
         return 0
 
-    if args.command == "setup":
-        return _cmd_setup(args)
+    if args.command in ("setup", "configure"):
+        return _cmd_configure(args)
     if args.command == "scan":
         return _cmd_scan(args)
     if args.command == "update":
         return _cmd_update(args)
+    if args.command == "render":
+        return _cmd_render(args)
+    if args.command == "server-config":
+        return _cmd_server_config(args)
     if args.command == "integrate":
         return _cmd_integrate(args)
 

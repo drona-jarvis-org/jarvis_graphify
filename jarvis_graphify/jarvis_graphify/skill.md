@@ -27,21 +27,51 @@ Automatically detected: `main`, `run`, `start`, Flask/FastAPI routes, Click CLI 
 ### Interactive traversal
 Click any node → see its summary + all **next nodes** (direct outgoing connections) as clickable chips in the sidebar. Click a chip to navigate to that node and see its next nodes — walk the entire graph step by step. A breadcrumb trail tracks where you've been.
 
+## Modes (chosen at `jarvis-graphify setup`)
+| Mode | Who enriches | Data privacy |
+|------|-------------|--------------|
+| `custom_intelligence` | Your own LLM (ollama / litellm / bedrock) | Code goes only to the endpoint you control |
+| `claude` | Claude Code (installs `/jarvis-graphify-scan` + `/jarvis-graphify-update` skills) | ⚠ project data (incl. sensitive content) goes to Anthropic |
+| `cursor` | Cursor AI (installs `.cursor/rules/` scan + update rules) | ⚠ project data goes to Cursor |
+| `codex` | Codex / OpenAI Agents (AGENTS.md workflow) | ⚠ project data goes to OpenAI |
+
+AI modes are token-optimised: structure comes from `--no-enrich` (no AI reads), the AI
+only fills summaries (one read per file, docs/lockfiles skipped), then `jarvis-graphify render`
+regenerates the outputs.
+
 ## Outputs (written to `jarvis-graphify-out/`)
 | File | Description |
 |------|-------------|
 | `graph.html` | Interactive vis.js graph with full sidebar |
-| `graph.json` | Full graph data (nodes, edges, summaries, traversals) |
+| `graph.json` | Full graph data (nodes, edges, summaries, traversals, scan_meta) |
 | `graph_understanding.md` | Text report of every entity with structured summaries |
+| `feedback.md` | Per-scan feedback template (wrong summaries, missed entities, …) |
+| `project_meta.json` | Project uuid + scan history (version, datetime, user, machine IP, path) |
+| `history/<project>_v<N>/` | Versioned snapshot of every scan's outputs |
+
+Every scan gets an incremented version tag `<project>_v<N>`.
 
 ## Usage
 ```bash
+jarvis-graphify configure          # guided: mode → backend (jarvis_server/litellm/ollama) → url/key/model
+jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --model_name qwen3:4b
+jarvis-graphify configure --mode jarvis_server --url https://jarvis.example.com --key <KEY>
+jarvis-graphify setup              # same flow (alias)
 jarvis-graphify .                  # full run — LLM summaries + library profiles
 jarvis-graphify . --no-enrich      # fast scan — structure only, no LLM calls
+jarvis-graphify update .           # incremental — only re-enrich changed files
+jarvis-graphify render .           # re-render from graph.json (AI modes), bump version
 jarvis-graphify . -v               # verbose — see each node being enriched
 jarvis-graphify /path/to/project   # any absolute path
 jarvis-graphify . --out /tmp/out   # custom output directory
 ```
+
+## Server push
+```bash
+jarvis-graphify server-config --url https://jarvis.example.com --api-key <KEY>
+```
+Once set, every scan / update / render pushes the scan metadata and all output
+files to the Jarvis server, stored in a per-project folder keyed by `project_uuid`.
 
 ## Config (cursor_gate_config.json)
 Place in `.claude/`, `.cursor/`, or `.codex/` in your project or any parent directory.

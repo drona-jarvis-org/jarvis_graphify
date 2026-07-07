@@ -30,12 +30,40 @@ def call_llm(config: dict, prompt: str, system: str = "") -> str:
         return _call_ollama(config["ollama"], prompt, system)
     elif backend == "litellm":
         return _call_litellm(config["litellm"], prompt, system)
+    elif backend == "jarvis_server":
+        return _call_jarvis_server(config["jarvis_server"], prompt, system)
     elif backend == "bedrock":
         return _call_bedrock(config["bedrock"], prompt, system)
     else:
         raise ValueError(
-            f"Unknown backend: {backend!r}. Supported: ollama, litellm, bedrock"
+            f"Unknown backend: {backend!r}. Supported: ollama, litellm, jarvis_server, bedrock"
         )
+
+
+# ── Jarvis server ─────────────────────────────────────────────────────────────
+
+def _call_jarvis_server(cfg: dict, prompt: str, system: str) -> str:
+    """Call a Jarvis server's hosted model (OpenAI-compatible chat endpoint).
+
+    The server decides which model to use unless one is set explicitly.
+    Config keys:
+      url        — Jarvis server base URL (e.g. https://jarvis.example.com)
+      api_key    — Jarvis API key (Bearer)
+      model      — optional; server default is used when omitted
+      ssl_verify — set false for corporate / self-signed certs (default: true)
+    """
+    base = cfg.get("url", cfg.get("base_url", "")).rstrip("/")
+    if not base:
+        raise ValueError("jarvis_server backend needs 'url' — run: jarvis-graphify configure")
+    return _call_litellm(
+        {
+            "base_url": f"{base}/api/v1/llm",
+            "model": cfg.get("model") or "jarvis-default",
+            "api_key": cfg.get("api_key", ""),
+            "ssl_verify": cfg.get("ssl_verify", True),
+        },
+        prompt, system,
+    )
 
 
 # ── Ollama ────────────────────────────────────────────────────────────────────

@@ -118,40 +118,63 @@ jarvis-graphify --version
 
 ## Configuration
 
-jarvis-graphify reads your LLM backend settings from `cursor_gate_config.json` placed in `.claude/`, `.cursor/`, or `.codex/` inside your project (or any parent directory). It uses the same config as other Jarvis tools.
+Run the guided flow (the installer offers it automatically after installing the binary):
 
-**Step 1 — Copy the example config**
 ```bash
-cp cursor_gate_config.example.json .claude/cursor_gate_config.json
+jarvis-graphify configure        # interactive: mode → backend → url / key / model
 ```
 
-**Step 2 — Edit it for your backend**
+**Modes** (asked first):
 
-**Option A — Ollama (local, no internet required)**
-```json
-{
-  "backend": "ollama",
-  "ollama": {
-    "base_url": "http://127.0.0.1:11434",
-    "model": "qwen3:4b"
-  }
-}
+| Mode | Who does the enrichment | Data privacy |
+|------|------------------------|--------------|
+| `custom_intelligence` | Your own model (see backends below) | Code stays with the endpoint you control |
+| `claude` | Claude Code — skills installed in `.claude/skills/` | ⚠ sensitive project data goes to Anthropic |
+| `cursor` | Cursor — rules installed in `.cursor/rules/` | ⚠ sensitive project data goes to Cursor |
+| `codex` | Codex — workflow injected into `AGENTS.md` | ⚠ sensitive project data goes to OpenAI |
+
+**Backends** (asked when `custom_intelligence` is picked):
+
+| Backend | Asked for | Notes |
+|---------|-----------|-------|
+| `jarvis_server` | url + key | Jarvis server hosts the model; the same url + key become the scan push target |
+| `litellm` | url + key + model | Any model hosted OpenAI-style, local or remote (vLLM, LM Studio, LiteLLM proxy, OpenRouter, Azure…) |
+| `ollama` | url + key (optional) + model | Local Ollama server |
+
+Everything scriptable:
+
+```bash
+jarvis-graphify configure --mode jarvis_server --url https://jarvis.example.com --key JRV-KEY-123
+jarvis-graphify configure --mode litellm --url http://127.0.0.1:8000/v1 --key sk-local --model_name llama-3.1-8b
+jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --key '' --model_name qwen3:4b
+jarvis-graphify configure --mode claude --yes
 ```
-Install Ollama: `brew install ollama` then `ollama pull qwen3:4b`
 
-**Option B — LiteLLM / corporate endpoint**
+Answers are written to `jarvis-graphify-in/settings.json` (edit by hand any time):
+
 ```json
 {
-  "backend": "litellm",
-  "litellm": {
-    "base_url": "https://your-litellm-server.example.com",
-    "model": "gpt-4o",
-    "api_key": "sk-...",
-    "ssl_verify": false
+  "mode": "custom_intelligence",
+  "llm": {
+    "backend": "ollama",
+    "jarvis_server": { "url": "https://jarvis.example.com", "api_key": "", "model": "" },
+    "ollama":  { "base_url": "http://127.0.0.1:11434", "model": "qwen3:4b" },
+    "litellm": { "base_url": "https://your-server", "model": "gpt-4o", "api_key": "sk-...", "ssl_verify": false },
+    "bedrock": { "region": "us-east-1", "model_id": "anthropic.claude-3-5-haiku-20241022-v1:0" }
   }
 }
 ```
 > Set `"ssl_verify": false` if your endpoint uses a corporate / self-signed certificate.
+> Legacy `cursor_gate_config.json` in `.claude/` / `.cursor/` / `.codex/` still works as a fallback.
+
+**Push scan results to a Jarvis server** (separate from the LLM backend; automatic when
+the `jarvis_server` backend is chosen):
+
+```bash
+jarvis-graphify server-config --url https://jarvis.example.com --api-key JRV-KEY-123
+jarvis-graphify server-config --show
+jarvis-graphify server-config --clear
+```
 
 ---
 
@@ -184,6 +207,26 @@ Produces the graph structure with no summaries. Useful for large codebases where
 ```bash
 jarvis-graphify . -v
 ```
+
+### Incremental update (only changed files)
+```bash
+jarvis-graphify update .
+jarvis-graphify update . --force-libraries   # also refresh library summaries
+```
+
+### Render (AI-assisted modes)
+```bash
+jarvis-graphify render .
+```
+Re-renders `graph.html` / `graph_understanding.md` / `feedback.md` from a
+`graph.json` whose summaries were filled in by Claude / Cursor / Codex, assigns
+the next scan version (`<project>_vN`), records metadata in `project_meta.json`,
+and pushes to the Jarvis server when configured.
+
+### Versioning & metadata
+Every enriched scan / update / render bumps `<project>_vN`, snapshots outputs to
+`jarvis-graphify-out/history/<project>_vN/`, and appends to `project_meta.json`
+(project uuid, scan datetime, machine user, machine IP, project path, graph stats).
 
 ### Reading the HTML graph
 1. Open `jarvis-graphify-out/graph.html` in any browser (no server needed)

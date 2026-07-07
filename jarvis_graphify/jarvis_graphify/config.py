@@ -59,7 +59,47 @@ def load_exclusions(start: Path | None = None) -> dict:
     return {}
 
 
-def create_settings(target_dir: Path, force: bool = False) -> Path:
+def update_llm_settings(target_dir: Path, backend: str,
+                        url: str | None = None, api_key: str | None = None,
+                        model: str | None = None) -> Path:
+    """Set the active LLM backend + its connection details in settings.json.
+    Creates the settings file first if it doesn't exist."""
+    settings_path = target_dir / _SETTINGS_DIR / _SETTINGS_FILE
+    if not settings_path.exists():
+        create_settings(target_dir)
+    raw = json.loads(settings_path.read_text(encoding="utf-8"))
+
+    llm = raw.setdefault("llm", {})
+    llm["backend"] = backend
+    block = llm.setdefault(backend, {})
+    if url is not None:
+        # ollama/litellm use 'base_url'; jarvis_server uses 'url'
+        block["base_url" if backend in ("ollama", "litellm") else "url"] = url
+    if api_key is not None:
+        block["api_key"] = api_key
+    if model is not None:
+        block["model"] = model
+
+    settings_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    return settings_path
+
+
+def set_settings_mode(target_dir: Path, mode: str) -> Path | None:
+    """Record the chosen scan mode in an existing settings.json (no-op if missing)."""
+    settings_path = target_dir / _SETTINGS_DIR / _SETTINGS_FILE
+    if not settings_path.exists():
+        return None
+    try:
+        raw = json.loads(settings_path.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+    raw["mode"] = mode
+    settings_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    return settings_path
+
+
+def create_settings(target_dir: Path, force: bool = False,
+                    mode: str = "custom_intelligence") -> Path:
     """Create jarvis-graphify-in/settings.json with a template config.
 
     Returns the path of the created file.
@@ -74,8 +114,11 @@ def create_settings(target_dir: Path, force: bool = False) -> Path:
     template = {
         "_readme": (
             "jarvis-graphify LLM config. Set 'backend' to 'ollama', 'litellm', or 'bedrock'.\n"
-            "Only the block matching your chosen backend needs to be filled in."
+            "Only the block matching your chosen backend needs to be filled in.\n"
+            "'mode' is set by 'jarvis-graphify setup': custom_intelligence (your own LLM "
+            "does the enrichment) or claude / cursor / codex (the AI assistant does it)."
         ),
+        "mode": mode,
         "exclude": {
             "_readme": (
                 "Optional. Control what gets LLM summaries and what gets sensitivity scanning.\n"
@@ -87,6 +130,11 @@ def create_settings(target_dir: Path, force: bool = False) -> Path:
                           "collections", "itertools", "functools"],
             "methods": ["__init__", "__str__", "__repr__", "__eq__", "__hash__",
                         "__len__", "__iter__", "__next__"],
+            "_enrich_note": (
+                "Docs and lockfiles (README*, CHANGELOG*, LICENSE*, docs/**, *.md, "
+                "package-lock.json, poetry.lock, …) are ALWAYS skipped for LLM "
+                "enrichment to save tokens — no need to list them here."
+            ),
             "enrich_files": [],
             "sensitivity_files": [
                 "tests/**",
@@ -99,6 +147,19 @@ def create_settings(target_dir: Path, force: bool = False) -> Path:
         },
         "llm": {
             "backend": "ollama",
+
+            "jarvis_server": {
+                "_comment": (
+                    "Your Jarvis server hosts the model (OpenAI-compatible endpoint at "
+                    "<url>/api/v1/llm/chat/completions). The server picks the model unless "
+                    "'model' is set. The same url + api_key are also used to push scan "
+                    "results to the server."
+                ),
+                "url": "https://jarvis.example.com",
+                "api_key": "",
+                "model": "",
+                "ssl_verify": True
+            },
 
             "ollama": {
                 "_comment": (

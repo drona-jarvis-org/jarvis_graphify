@@ -3,7 +3,7 @@ from __future__ import annotations
 import fnmatch
 import sys
 from .llm import call_llm
-from .scanner import CodeNode, NodeKind
+from .scanner import CodeNode, NodeKind, _CODE_EXTENSIONS
 
 _SYSTEM = (
     "You are a senior software architect performing a deep code review. "
@@ -81,8 +81,38 @@ Library name: {label}
 }
 
 
+# Files that never get LLM summaries — docs, licences, lockfiles and other
+# prose/generated content add tokens without adding graph knowledge.
+_ALWAYS_SKIP_ENRICH = [
+    "README*", "readme*", "CHANGELOG*", "LICENSE*", "LICENCE*", "CONTRIBUTING*",
+    "CODE_OF_CONDUCT*", "NOTICE*", "AUTHORS*",
+    "*.md", "*.rst", "*.txt",
+    "docs/**", "doc/**",
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock",
+    "Pipfile.lock", "Cargo.lock", "go.sum", "composer.lock", "Gemfile.lock",
+]
+
+def _is_noise_file(node: CodeNode) -> bool:
+    """Built-in token optimisation — skip docs/lockfiles and non-code file nodes
+    (e.g. .env/.yaml nodes that exist only for sensitive-data findings)."""
+    if not node.file:
+        return False
+    name = node.file.split("/")[-1]
+    for pattern in _ALWAYS_SKIP_ENRICH:
+        if fnmatch.fnmatch(node.file, pattern) or fnmatch.fnmatch(name, pattern):
+            return True
+    if node.kind == "file":
+        ext = "." + name.rsplit(".", 1)[-1].lower() if "." in name else ""
+        if ext and ext not in _CODE_EXTENSIONS:
+            return True
+    return False
+
+
 def _should_skip(node: CodeNode, exclusions: dict) -> bool:
     """Return True if this node should be skipped for LLM enrichment."""
+    if _is_noise_file(node):
+        return True
+
     if not exclusions:
         return False
 
@@ -129,7 +159,7 @@ def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False,
         if not template:
             continue
 
-        if exclusions and _should_skip(node, exclusions):
+        if _should_skip(node, exclusions or {}):
             if verbose:
                 print(f"  [{idx}/{total}] skipping {node.kind}: {node.label} (excluded)", file=sys.stderr)
             continue

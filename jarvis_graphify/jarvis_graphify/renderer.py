@@ -833,3 +833,63 @@ def write_graph_understanding(graph: dict, out_dir: Path, project_path: str = ".
     out = out_dir / "graph_understanding.md"
     out.write_text("\n".join(lines), encoding="utf-8")
     return out
+
+
+# ── Feedback template ──────────────────────────────────────────────────────
+
+_FEEDBACK_TEMPLATE = """\
+# Scan Feedback — `{version_tag}`
+
+| | |
+|---|---|
+| **Project** | `{project_name}` |
+| **Project UUID** | `{project_uuid}` |
+| **Scan version** | `{version_tag}` (v{version}) |
+| **Scanned at** | {scanned_at} |
+| **Scanned by** | {machine_user} @ {machine_ip} |
+| **Project path** | `{project_path}` |
+| **Graph** | {nodes} nodes · {edges} edges · {entry_points} entry points · {sensitive_files} sensitive files |
+
+> Fill this in after reviewing `graph_understanding.md` / `graph.html`.
+> It is versioned with each scan (see `history/{version_tag}/`) and pushed to the
+> Jarvis server together with the other outputs when server push is configured.
+
+## 1. Wrong or unclear summaries
+<!-- node label · file:line · what is wrong -->
+-
+
+## 2. Missed entities
+<!-- functions / classes / files / libraries the scan did not capture -->
+-
+
+## 3. Entry points
+<!-- missing entry points, or nodes wrongly marked as entry points -->
+-
+
+## 4. Sensitive-data findings
+<!-- false positives to exclude (add to settings.json → exclude.sensitivity_files)
+     or real secrets that were missed -->
+-
+
+## 5. Nomenclature / structure
+<!-- places where summaries don't follow the project's own naming or architecture -->
+-
+
+## 6. General feedback
+-
+"""
+
+
+def write_feedback_md(out_dir: Path, meta: dict, entry: dict) -> Path:
+    """Write feedback.md for this scan version (overwritten per scan; the
+    per-version copy lives in history/<version_tag>/)."""
+    out = out_dir / "feedback.md"
+    out.write_text(
+        _FEEDBACK_TEMPLATE.format(
+            project_name=meta["project_name"],
+            project_uuid=meta["project_uuid"],
+            **entry,
+        ),
+        encoding="utf-8",
+    )
+    return out
