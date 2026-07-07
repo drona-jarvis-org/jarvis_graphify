@@ -55,15 +55,24 @@ def _call_jarvis_server(cfg: dict, prompt: str, system: str) -> str:
     base = cfg.get("url", cfg.get("base_url", "")).rstrip("/")
     if not base:
         raise ValueError("jarvis_server backend needs 'url' — run: jarvis-graphify configure")
-    return _call_litellm(
-        {
-            "base_url": f"{base}/api/v1/llm",
-            "model": cfg.get("model") or "jarvis-default",
-            "api_key": cfg.get("api_key", ""),
-            "ssl_verify": cfg.get("ssl_verify", True),
-        },
-        prompt, system,
-    )
+    try:
+        return _call_litellm(
+            {
+                "base_url": f"{base}/api/v1/llm",
+                "model": cfg.get("model") or "jarvis-default",
+                "api_key": cfg.get("api_key", ""),
+                "ssl_verify": cfg.get("ssl_verify", True),
+            },
+            prompt, system,
+        )
+    except RuntimeError as exc:
+        if "404" in str(exc):
+            raise RuntimeError(
+                f"Jarvis server at {base} has no LLM endpoint "
+                f"({base}/api/v1/llm/chat/completions returned 404).\n"
+                f"Check the URL, or switch backend:  jarvis-graphify configure"
+            ) from exc
+        raise
 
 
 # ── Ollama ────────────────────────────────────────────────────────────────────
@@ -93,8 +102,19 @@ def _call_ollama(cfg: dict, prompt: str, system: str) -> str:
         headers={"Content-Type": "application/json"},
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=120, context=ssl_ctx) as resp:
-        raw = resp.read()
+    try:
+        with urllib.request.urlopen(req, timeout=120, context=ssl_ctx) as resp:
+            raw = resp.read()
+    except urllib.error.HTTPError as exc:
+        if exc.code == 404:
+            raise RuntimeError(
+                f"Ollama returned 404 — model '{model}' is not available on {base_url}.\n"
+                f"Pull it first:  ollama pull {model}\n"
+                f"Or point at the right model:  jarvis-graphify configure --mode ollama "
+                f"--url {base_url} --model_name <model>"
+            ) from exc
+        body = exc.read().decode(errors="replace")
+        raise RuntimeError(f"Ollama HTTP {exc.code}: {body[:200]}") from exc
     if not raw or not raw.strip():
         raise RuntimeError("Ollama returned an empty response — is the model loaded? Run: ollama list")
     data = json.loads(raw)

@@ -145,6 +145,17 @@ def _should_skip(node: CodeNode, exclusions: dict) -> bool:
     return False
 
 
+def preflight_llm(config: dict) -> str | None:
+    """One tiny call to the configured backend before bulk enrichment.
+    Returns None when healthy, else the error message — so a misconfigured
+    backend aborts once instead of failing on every node."""
+    try:
+        call_llm(config, "Reply with the single word: ok", "You are a health check.")
+        return None
+    except Exception as exc:
+        return str(exc)
+
+
 def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False,
                  exclusions: dict | None = None) -> None:
     """Mutate ALL nodes in-place (including imports) with LLM-generated working summaries.

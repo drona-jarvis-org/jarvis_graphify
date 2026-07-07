@@ -6,9 +6,9 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .config import load_gate_config, create_settings, load_exclusions
+from .config import load_gate_config, create_settings, load_exclusions, load_settings_mode
 from .scanner import scan_directory
-from .enricher import enrich_nodes
+from .enricher import enrich_nodes, preflight_llm
 from .graph_builder import build_graph
 from .renderer import (
     write_graph_json, write_graph_html, write_graph_understanding, write_feedback_md,
@@ -183,8 +183,20 @@ def _cmd_scan(args) -> int:
           f"{len(result.edges)} edges · {n_eps} entry points detected")
 
     # ── 2. Enrich via LLM ────────────────────────────────────────────────────
-    if not args.no_enrich:
-        config: dict = {}
+    mode = load_settings_mode(root)
+    ai_mode = mode in ("claude", "cursor", "codex")
+    enriched = False
+
+    if args.no_enrich:
+        print("\n[2/3] Skipping LLM enrichment (--no-enrich)")
+    elif ai_mode:
+        # In claude/cursor/codex mode the AI assistant writes the summaries —
+        # never call the LLM backend from the scanner itself.
+        print(f"\n[2/3] Mode '{mode}' — summaries are written by your AI tool, not by this scanner.")
+        if mode == "claude":
+            print("      Run the /jarvis-graphify-scan skill in Claude Code, or:")
+        print("      fill the empty summaries in graph.json, then:  jarvis-graphify render .")
+    else:
         try:
             config = load_gate_config(root)
             backend = config.get("backend", "?")
@@ -195,31 +207,41 @@ def _cmd_scan(args) -> int:
                 model  = config.get("litellm", {}).get("model", "?")
                 url    = config.get("litellm", {}).get("base_url", "")
                 detail = f"litellm  model={model}" + (f"  url={url}" if url else "")
+            elif backend == "jarvis_server":
+                url    = config.get("jarvis_server", {}).get("url", "?")
+                detail = f"jarvis_server  url={url}"
             elif backend == "bedrock":
                 model_id = config.get("bedrock", {}).get("model_id", "?")
                 region   = config.get("bedrock", {}).get("region", "us-east-1")
                 detail   = f"bedrock  model={model_id}  region={region}"
             else:
                 detail = backend
-            print(f"\n[2/3] Enriching {len(result.nodes)} nodes via {detail}…")
-            enrich_nodes(result.nodes, config, verbose=args.verbose, exclusions=exclusions)
-            failed = sum(1 for n in result.nodes if getattr(n, "enrich_error", ""))
-            ok     = len(result.nodes) - failed
-            print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
+            print(f"\n[2/3] Checking LLM backend — {detail}…")
+            err = preflight_llm(config)
+            if err:
+                print("  ✗ backend unreachable — enrichment aborted before any node calls:",
+                      file=sys.stderr)
+                print(f"    {err}", file=sys.stderr)
+                print("    Fix with:  jarvis-graphify configure", file=sys.stderr)
+            else:
+                print(f"  ✓ backend healthy — enriching {len(result.nodes)} nodes…")
+                enrich_nodes(result.nodes, config, verbose=args.verbose, exclusions=exclusions)
+                failed = sum(1 for n in result.nodes if getattr(n, "enrich_error", ""))
+                ok     = len(result.nodes) - failed
+                print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
+                enriched = True
         except FileNotFoundError as exc:
             print(f"\n[2/3] Skipping enrichment — {exc}", file=sys.stderr)
-    else:
-        print("\n[2/3] Skipping LLM enrichment (--no-enrich)")
 
     # ── 3. Build + render ────────────────────────────────────────────────────
     print("\n[3/3] Building graph and writing outputs…")
     graph = build_graph(result)
 
     n_sensitive = len(graph.get("sensitive_files", []))
-    if args.no_enrich:
-        _write_intermediate(root, out_dir, graph)
-    else:
+    if enriched:
         _finalise_outputs(root, out_dir, graph, scan_type="scan")
+    else:
+        _write_intermediate(root, out_dir, graph)
 
     print(f"\n  nodes        : {len(graph['nodes'])}")
     print(f"  edges        : {len(graph['edges'])}")
@@ -261,12 +283,25 @@ def _cmd_update(args) -> int:
     # ── 1. Scan ──────────────────────────────────────────────────────────────
     print("\n[1/3] Scanning codebase…")
 
+    mode = load_settings_mode(root)
+    if mode in ("claude", "cursor", "codex") and not args.no_enrich:
+        # AI modes never self-enrich — run as an incremental structure update.
+        print(f"\n  Mode '{mode}' — summaries are written by your AI tool; running as --no-enrich.")
+        print("  Fill the empty summaries in graph.json, then run:  jarvis-graphify render .")
+        args.no_enrich = True
+
     config: dict = {}
     if not args.no_enrich:
         try:
             config = load_gate_config(root)
         except FileNotFoundError as exc:
             print(f"error: {exc}", file=sys.stderr)
+            return 1
+        err = preflight_llm(config)
+        if err:
+            print("error: LLM backend unreachable — aborting before enrichment:", file=sys.stderr)
+            print(f"  {err}", file=sys.stderr)
+            print("  Fix with:  jarvis-graphify configure   (or run with --no-enrich)", file=sys.stderr)
             return 1
 
     exclusions = load_exclusions(root)

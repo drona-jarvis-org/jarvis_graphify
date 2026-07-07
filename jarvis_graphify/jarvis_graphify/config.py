@@ -45,6 +45,20 @@ def load_gate_config(start: Path | None = None) -> dict:
     )
 
 
+def load_settings_mode(start: Path | None = None) -> str:
+    """Return the configured mode (custom_intelligence / claude / cursor / codex).
+    Defaults to custom_intelligence when unset or unreadable."""
+    root = (start or Path.cwd()).resolve()
+    for candidate in [root, *root.parents]:
+        p = candidate / _SETTINGS_DIR / _SETTINGS_FILE
+        if p.exists():
+            try:
+                return json.loads(p.read_text(encoding="utf-8")).get("mode", "custom_intelligence")
+            except Exception:
+                return "custom_intelligence"
+    return "custom_intelligence"
+
+
 def load_exclusions(start: Path | None = None) -> dict:
     """Load the 'exclude' section from settings.json. Returns {} if not found."""
     root = (start or Path.cwd()).resolve()
