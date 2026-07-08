@@ -209,7 +209,7 @@ Make your change. The graph told you precisely where to go.
 jarvis-graphify update    # incremental — only re-enriches changed files (fast)
 jarvis-graphify .         # full rescan
 
-# claude mode (YOU write the summaries — use the /jarvis-graphify-update skill, or):
+# claude mode (YOU write the summaries — use the /jarvis-graphify-scan skill, or):
 jarvis-graphify update --no-integrate   # structure only; changed nodes get empty summaries
 # → fill the empty `summary` fields in graph.json yourself, then:
 jarvis-graphify render .                # finalise: version + metadata + server push

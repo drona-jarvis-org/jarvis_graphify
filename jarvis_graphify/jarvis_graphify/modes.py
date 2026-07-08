@@ -45,61 +45,49 @@ _SKIP_LIST = (
     "generated / vendored / minified code, binary assets, test fixtures"
 )
 
-_SCAN_STEPS = """\
-## Scan workflow (token-optimised — follow exactly)
+_SMART_STEPS = """\
+## Workflow — ONE flow for both first scan and updates (token-optimised)
 
-1. **Structure pass (no AI reads yet):**
-   ```bash
-   jarvis-graphify . --no-enrich --no-integrate
-   ```
-   Writes `jarvis-graphify-out/graph.json` — every file/class/function/method/import
-   node and edge, entry points, sensitive-data findings — with empty `summary` fields.
+**Step 0 — full or incremental? (auto-detect)**
+Check whether `jarvis-graphify-out/graph.json` exists in the project root.
+- **Missing → FIRST SCAN** — build the full structure (no AI reads, no LLM):
+  ```bash
+  jarvis-graphify . --no-enrich --no-integrate
+  ```
+- **Exists → INCREMENTAL UPDATE** — only files modified since the last scan:
+  ```bash
+  jarvis-graphify update . --no-enrich --no-integrate
+  ```
+  Every previous summary is reused automatically; only nodes from new/changed
+  files are left with an empty `summary`.
 
-2. **Read `jarvis-graphify-out/graph.json`** and list nodes whose `summary` is empty.
+**Step 1 — collect work.** Read `jarvis-graphify-out/graph.json` and list the nodes
+whose `summary` is empty. If there are none, stop — the graph is already current.
 
-3. **Never read or summarise noise files** — they waste tokens and add nothing:
-   {skip_list}
+**Step 2 — never read or summarise noise files** — they waste tokens and add nothing:
+{skip_list}
 
-4. **Enrich efficiently.** Group nodes by `file` so each source file is read AT MOST
-   once. Follow the project's own structure and nomenclature (module names, domain
-   terms, naming conventions) in every summary. Write into each node's `summary`
-   field in `graph.json`:
-   - code nodes (`file` / `class` / `function` / `method`):
-     `WHAT: ...` newline `WHY: ...` newline `IMPACT: ...` newline `EXTEND: ...`
-   - library nodes (`import`):
-     `WHAT / WHY / IMPACT / DECAY: LOW|MEDIUM|HIGH — ... / VULNERABILITIES: ...`
-   Keep each section to 1–2 sentences. Plain text, no markdown inside summaries.
+**Step 3 — enrich.** Group the empty-summary nodes by `file` so each source file is
+read AT MOST once. Follow the project's own structure and nomenclature (module
+names, domain terms, naming conventions) in every summary. Write into each node's
+`summary` field in `graph.json`:
+- code nodes (`file` / `class` / `function` / `method`):
+  `WHAT: ...` newline `WHY: ...` newline `IMPACT: ...` newline `EXTEND: ...`
+- library nodes (`import`):
+  `WHAT / WHY / IMPACT / DECAY: LOW|MEDIUM|HIGH — ... / VULNERABILITIES: ...`
+Keep each section to 1–2 sentences. Plain text, no markdown inside summaries.
 
-5. **Render, version and publish:**
-   ```bash
-   jarvis-graphify render .
-   ```
-   Regenerates `graph.html`, `graph_understanding.md` and `feedback.md`; increments
-   the scan version (`<project>_v<N>`); records scan metadata (project uuid, machine
-   user, machine IP, datetime, path) in `project_meta.json`; and pushes everything to
-   the Jarvis server when `jarvis-graphify server-config` has been set.
+**Step 4 — finalise, version and publish:**
+```bash
+jarvis-graphify render .
+```
+Regenerates `graph.html`, `graph_understanding.md` and `feedback.md`; increments
+the scan version (`<project>_v<N>`); records scan metadata (project uuid, machine
+user, machine IP, datetime, path) in `project_meta.json`; and pushes everything to
+the Jarvis server when `jarvis-graphify server-config` has been set.
 
-6. **Feedback:** record anything wrong or missing (bad summaries, missed entities,
-   false-positive sensitive findings) in `jarvis-graphify-out/feedback.md`.
-"""
-
-_UPDATE_STEPS = """\
-## Update workflow (incremental — only changed files)
-
-1. **Incremental structure pass:**
-   ```bash
-   jarvis-graphify update . --no-enrich --no-integrate
-   ```
-   Reuses every existing summary; only nodes from new/modified files are left
-   with an empty `summary`.
-
-2. **Enrich only the empty-summary nodes** in `jarvis-graphify-out/graph.json`,
-   using the same format and skip-list as the scan workflow (one read per file).
-
-3. **Render + publish:**
-   ```bash
-   jarvis-graphify render .
-   ```
+**Step 5 — feedback.** Record anything wrong or missing (bad summaries, missed
+entities, false-positive sensitive findings) in `jarvis-graphify-out/feedback.md`.
 """
 
 
@@ -107,18 +95,28 @@ def _scan_body(tool: str, provider: str) -> str:
     caution = CAUTION_TEMPLATE.format(mode=tool.lower().replace(" ", "-"),
                                       tool=tool, provider=provider)
     return (
-        f"# jarvis-graphify · AI-powered scan ({tool} mode)\n\n"
+        f"# jarvis-graphify · AI-powered scan & update ({tool} mode)\n\n"
+        "One skill for everything: first run performs a FULL scan; every later run\n"
+        "acts as an UPDATE that re-enriches only files modified since the last scan.\n\n"
         f"```\n{caution}\n```\n\n"
-        + _SCAN_STEPS.format(skip_list=_SKIP_LIST)
+        + _SMART_STEPS.format(skip_list=_SKIP_LIST)
     )
 
 
-# ── Claude Code skills ────────────────────────────────────────────────────────
+def _remove_stale(path: Path) -> None:
+    """Delete the old split update skill/rule from pre-refresh installs."""
+    import shutil as _shutil
+    if path.is_dir():
+        _shutil.rmtree(path, ignore_errors=True)
+    elif path.exists():
+        path.unlink()
+
+
+# ── Claude Code skill ─────────────────────────────────────────────────────────
 
 def _install_claude(root: Path) -> list[Path]:
     tool, provider = _PROVIDERS["claude"]
     skills_dir = root / ".claude" / "skills"
-    written: list[Path] = []
 
     scan_dir = skills_dir / "jarvis-graphify-scan"
     scan_dir.mkdir(parents=True, exist_ok=True)
@@ -126,64 +124,36 @@ def _install_claude(root: Path) -> list[Path]:
     scan_path.write_text(
         "---\n"
         "name: jarvis-graphify-scan\n"
-        "description: Full jarvis-graphify knowledge-graph scan of this project — "
-        "Claude performs the code enrichment. Trigger: /jarvis-graphify-scan\n"
+        "description: Build or refresh this project's jarvis-graphify knowledge graph — "
+        "Claude writes the summaries. Auto-detects: full scan when no previous scan "
+        "exists, otherwise incremental (only files modified since the last scan). "
+        "Trigger: /jarvis-graphify-scan\n"
         "---\n\n" + _scan_body(tool, provider),
         encoding="utf-8",
     )
-    written.append(scan_path)
-
-    upd_dir = skills_dir / "jarvis-graphify-update"
-    upd_dir.mkdir(parents=True, exist_ok=True)
-    upd_path = upd_dir / "SKILL.md"
-    upd_path.write_text(
-        "---\n"
-        "name: jarvis-graphify-update\n"
-        "description: Incremental jarvis-graphify update — re-enrich only new or "
-        "modified files. Trigger: /jarvis-graphify-update\n"
-        "---\n\n"
-        f"# jarvis-graphify · AI-powered update ({tool} mode)\n\n"
-        f"Same caution as the scan skill: source content read here goes to {provider}.\n\n"
-        + _UPDATE_STEPS,
-        encoding="utf-8",
-    )
-    written.append(upd_path)
-    return written
+    _remove_stale(skills_dir / "jarvis-graphify-update")
+    return [scan_path]
 
 
-# ── Cursor rules ──────────────────────────────────────────────────────────────
+# ── Cursor rule ───────────────────────────────────────────────────────────────
 
 def _install_cursor(root: Path) -> list[Path]:
     tool, provider = _PROVIDERS["cursor"]
     rules_dir = root / ".cursor" / "rules"
     rules_dir.mkdir(parents=True, exist_ok=True)
-    written: list[Path] = []
 
     scan_path = rules_dir / "jarvis-graphify-scan.mdc"
     scan_path.write_text(
         "---\n"
-        "description: jarvis-graphify AI scan — run when the user asks to scan/graphify "
-        "this project or rebuild its knowledge graph\n"
+        "description: jarvis-graphify scan/update — run when the user asks to scan, "
+        "graphify, or refresh this project's knowledge graph. Auto-detects full vs "
+        "incremental (only files modified since the last scan).\n"
         "alwaysApply: false\n"
         "---\n\n" + _scan_body(tool, provider),
         encoding="utf-8",
     )
-    written.append(scan_path)
-
-    upd_path = rules_dir / "jarvis-graphify-update.mdc"
-    upd_path.write_text(
-        "---\n"
-        "description: jarvis-graphify incremental update — run when the user asks to "
-        "update/refresh the knowledge graph after code changes\n"
-        "alwaysApply: false\n"
-        "---\n\n"
-        f"# jarvis-graphify · AI-powered update ({tool} mode)\n\n"
-        f"Same caution as the scan rule: source content read here goes to {provider}.\n\n"
-        + _UPDATE_STEPS,
-        encoding="utf-8",
-    )
-    written.append(upd_path)
-    return written
+    _remove_stale(rules_dir / "jarvis-graphify-update.mdc")
+    return [scan_path]
 
 
 # ── Codex / OpenAI Agents ─────────────────────────────────────────────────────
@@ -197,7 +167,6 @@ def _install_codex(root: Path) -> list[Path]:
     section = (
         f"{_CODEX_START}\n"
         + _scan_body(tool, provider)
-        + "\n" + _UPDATE_STEPS
         + f"\n{_CODEX_END}\n"
     )
 

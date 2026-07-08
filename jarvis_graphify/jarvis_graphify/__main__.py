@@ -9,6 +9,9 @@ from . import __version__
 from .config import load_gate_config, create_settings, load_exclusions, load_settings_mode
 from .scanner import scan_directory
 from .enricher import enrich_nodes, preflight_llm
+from .cli_enricher import find_cli, enrich_nodes_via_cli
+
+_CLI_HINTS = {"claude": "`claude` CLI", "cursor": "`cursor-agent` CLI", "codex": "`codex` CLI"}
 from .graph_builder import build_graph
 from .renderer import (
     write_graph_json, write_graph_html, write_graph_understanding, write_feedback_md,
@@ -190,12 +193,23 @@ def _cmd_scan(args) -> int:
     if args.no_enrich:
         print("\n[2/3] Skipping LLM enrichment (--no-enrich)")
     elif ai_mode:
-        # In claude/cursor/codex mode the AI assistant writes the summaries —
-        # never call the LLM backend from the scanner itself.
-        print(f"\n[2/3] Mode '{mode}' — summaries are written by your AI tool, not by this scanner.")
-        if mode == "claude":
-            print("      Run the /jarvis-graphify-scan skill in Claude Code, or:")
-        print("      fill the empty summaries in graph.json, then:  jarvis-graphify render .")
+        # In claude/cursor/codex mode the summaries come from the AI tool's own
+        # model. Preferred path: its headless CLI (claude -p / cursor-agent -p /
+        # codex exec) — same logged-in account and model, no API key needed.
+        cli = find_cli(mode)
+        if cli:
+            print(f"\n[2/3] Mode '{mode}' — enriching with {mode}'s own model via {cli}…")
+            ok, failed = enrich_nodes_via_cli(result.nodes, mode, cli,
+                                              verbose=args.verbose, exclusions=exclusions)
+            print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
+            enriched = ok > 0
+        else:
+            print(f"\n[2/3] Mode '{mode}' — {_CLI_HINTS[mode]} not found on PATH; "
+                  "summaries must be written inside your AI tool.")
+            if mode == "claude":
+                print("      Run the /jarvis-graphify-scan skill in Claude Code, or:")
+            print("      fill the empty summaries in graph.json, then:  jarvis-graphify render .")
+            print(f"      (install the CLI to make `jarvis-graphify .` fully automatic)")
     else:
         try:
             config = load_gate_config(root)
@@ -284,14 +298,18 @@ def _cmd_update(args) -> int:
     print("\n[1/3] Scanning codebase…")
 
     mode = load_settings_mode(root)
-    if mode in ("claude", "cursor", "codex") and not args.no_enrich:
-        # AI modes never self-enrich — run as an incremental structure update.
-        print(f"\n  Mode '{mode}' — summaries are written by your AI tool; running as --no-enrich.")
+    ai_mode = mode in ("claude", "cursor", "codex")
+    ai_cli = find_cli(mode) if ai_mode else None
+    use_cli = bool(ai_mode and not args.no_enrich and ai_cli)
+    if ai_mode and not args.no_enrich and not ai_cli:
+        # No headless CLI available — run as an incremental structure update
+        # and let the assistant fill the summaries itself.
+        print(f"\n  Mode '{mode}' — {_CLI_HINTS[mode]} not found; running as --no-enrich.")
         print("  Fill the empty summaries in graph.json, then run:  jarvis-graphify render .")
         args.no_enrich = True
 
     config: dict = {}
-    if not args.no_enrich:
+    if not args.no_enrich and not use_cli:
         try:
             config = load_gate_config(root)
         except FileNotFoundError as exc:
@@ -310,7 +328,7 @@ def _cmd_update(args) -> int:
         root, out_dir, config, exclusions,
         verbose=args.verbose,
         force_libraries=args.force_libraries,
-        enrich=not args.no_enrich,
+        enrich=not args.no_enrich and not use_cli,
     )
 
     n_reused = len(result.nodes) - n_enriched
@@ -329,6 +347,11 @@ def _cmd_update(args) -> int:
 
     if args.no_enrich:
         print(f"  {n_enriched} node(s) left with empty summaries (--no-enrich)")
+    elif use_cli:
+        print(f"  Enriching {n_enriched} changed nodes with {mode}'s own model via {ai_cli}…")
+        ok, failed = enrich_nodes_via_cli(result.nodes, mode, ai_cli,
+                                          verbose=args.verbose, exclusions=exclusions)
+        print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
     else:
         backend = config.get("backend", "?")
         if backend == "ollama":

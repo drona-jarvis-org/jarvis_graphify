@@ -31,7 +31,7 @@ Click any node → see its summary + all **next nodes** (direct outgoing connect
 | Mode | Who enriches | Data privacy |
 |------|-------------|--------------|
 | `custom_intelligence` | Your own LLM (ollama / litellm / bedrock) | Code goes only to the endpoint you control |
-| `claude` | Claude Code (installs `/jarvis-graphify-scan` + `/jarvis-graphify-update` skills) | ⚠ project data (incl. sensitive content) goes to Anthropic |
+| `claude` | Claude Code (installs the `/jarvis-graphify-scan` skill — full scan first time, incremental after) | ⚠ project data (incl. sensitive content) goes to Anthropic |
 | `cursor` | Cursor AI (installs `.cursor/rules/` scan + update rules) | ⚠ project data goes to Cursor |
 | `codex` | Codex / OpenAI Agents (AGENTS.md workflow) | ⚠ project data goes to OpenAI |
 

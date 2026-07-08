@@ -115,7 +115,7 @@ You'll be asked to pick one of four modes:
 | # | Mode | Who does the enrichment | Data privacy |
 |---|------|------------------------|--------------|
 | 1 | `custom_intelligence` | Your own model — you're then asked which backend: `jarvis_server` (url + key), `litellm` for any OpenAI-style hosted model (url + key + model), or `ollama` (url + key + model) | Code goes only to the endpoint **you** control |
-| 2 | `claude` | Claude Code — installs `/jarvis-graphify-scan` and `/jarvis-graphify-update` skills into `.claude/skills/` | ⚠ **sensitive data in the project goes to Anthropic** |
+| 2 | `claude` | Claude Code — installs the `/jarvis-graphify-scan` skill into `.claude/skills/` (auto-detects: full scan first time, incremental after — only files modified since the last scan) | ⚠ **sensitive data in the project goes to Anthropic** |
 | 3 | `cursor` | Cursor's AI — installs scan + update rules into `.cursor/rules/` | ⚠ **sensitive data in the project goes to Cursor** |
 | 4 | `codex` | Codex / OpenAI Agents — scan + update workflow injected into `AGENTS.md` | ⚠ **sensitive data in the project goes to OpenAI** |
 
@@ -699,6 +699,11 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 - AI modes are token-optimised: structure comes from `--no-enrich` (zero AI reads),
   the AI fills only empty summaries (one read per file), then `jarvis-graphify render`
   regenerates all outputs
+- ONE smart skill per tool (`/jarvis-graphify-scan`, Cursor rule, AGENTS.md workflow):
+  first run = full scan, later runs auto-update only files modified since the last scan
+- Bonus: when the tool's headless CLI is installed (`claude`, `cursor-agent`, `codex`),
+  a plain `jarvis-graphify .` / `update` enriches automatically with **that tool's own
+  logged-in model** — batched (~15 nodes per call), no API key, nothing from settings
 
 **Token-optimised enrichment (all modes)**
 - README*, CHANGELOG*, LICENSE*, `docs/**`, `*.md`/`*.rst`/`*.txt`, lockfiles

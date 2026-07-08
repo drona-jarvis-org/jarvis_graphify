@@ -185,7 +185,7 @@ def _print_next_steps(mode: str) -> None:
         print("  3. After code changes:  jarvis-graphify update")
     elif mode == "claude":
         print("  1. In Claude Code run:  /jarvis-graphify-scan")
-        print("  2. After code changes:  /jarvis-graphify-update")
+        print("     (first run = full scan; later runs auto-update only changed files)")
     elif mode == "cursor":
         print("  1. In Cursor ask: “scan this project with jarvis-graphify”")
         print("     (rule: .cursor/rules/jarvis-graphify-scan.mdc)")

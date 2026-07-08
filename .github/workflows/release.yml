@@ -135,9 +135,14 @@ jobs:
           | Mode | Who enriches | Data privacy |
           |------|-------------|--------------|
           | `custom_intelligence` | Your own model — `jarvis_server` (url+key), `litellm` for any OpenAI-style hosted model (url+key+model), or `ollama` (url+key+model) | Code stays with the endpoint you control |
-          | `claude` | Claude Code (skills installed) | ⚠ sensitive project data goes to Anthropic |
-          | `cursor` | Cursor's AI (rules installed) | ⚠ sensitive project data goes to Cursor |
-          | `codex` | Codex (AGENTS.md workflow) | ⚠ sensitive project data goes to OpenAI |
+          | `claude` | Claude Code — `/jarvis-graphify-scan` skill, its own model | ⚠ sensitive project data goes to Anthropic |
+          | `cursor` | Cursor's AI — scan rule, its own model | ⚠ sensitive project data goes to Cursor |
+          | `codex` | Codex — AGENTS.md workflow, its own model | ⚠ sensitive project data goes to OpenAI |
+
+          AI modes: ONE smart skill/rule — first run is a full scan, later runs update only
+          files modified since the last scan. And when the tool's headless CLI is installed
+          (`claude` / `cursor-agent` / `codex`), a plain `jarvis-graphify .` enriches
+          automatically with that tool's own logged-in model — no API key, nothing in settings.
 
           Re-run any time: `jarvis-graphify configure` — or scripted:
           ```bash
