@@ -367,6 +367,36 @@ def integrate_codex(project_root: Path) -> Path:
 
 # ── Dispatcher ────────────────────────────────────────────────────────────────
 
+def ensure_integrations(project_root: Path) -> list[tuple[str, Path]]:
+    """Create ONLY the missing always-apply rules — existing ones are untouched.
+
+    Called after every scan/update/render regardless of --no-integrate, so a
+    completed scan always leaves Cursor, Claude Code, and Codex wired to read
+    the knowledge graph before exploring source."""
+    created: list[tuple[str, Path]] = []
+
+    if not (project_root / ".cursor" / "rules" / "jarvis-graphify.mdc").exists():
+        created.append(("cursor", integrate_cursor(project_root)))
+
+    claude_md = project_root / "CLAUDE.md"
+    try:
+        has_claude = claude_md.exists() and _CLAUDE_SECTION_MARKER in claude_md.read_text(encoding="utf-8")
+    except Exception:
+        has_claude = False
+    if not has_claude:
+        created.append(("claude", integrate_claude(project_root)))
+
+    agents_md = project_root / "AGENTS.md"
+    try:
+        has_codex = agents_md.exists() and _CODEX_SECTION_MARKER in agents_md.read_text(encoding="utf-8")
+    except Exception:
+        has_codex = False
+    if not has_codex:
+        created.append(("codex", integrate_codex(project_root)))
+
+    return created
+
+
 def run_integrate(
     project_root: Path,
     cursor: bool = False,

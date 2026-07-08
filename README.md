@@ -383,7 +383,8 @@ jarvis-graphify /path/to/project         # scan any directory
 jarvis-graphify scan .                   # explicit subcommand form
 jarvis-graphify . --no-enrich            # structure + secrets only, no LLM calls
                                          # (AI modes use this as step 1 — no version assigned)
-jarvis-graphify . --no-integrate         # don't (re)write Cursor/Claude/Codex rules
+jarvis-graphify . --no-integrate         # don't refresh existing AI-tool rules
+                                         # (missing rules are ALWAYS created after a scan)
 jarvis-graphify . --out /tmp/my-graph    # custom output directory
 jarvis-graphify . -v                     # verbose — show each node as enriched
 ```
@@ -400,7 +401,7 @@ jarvis-graphify update                   # re-enrich only new/modified files (fa
 jarvis-graphify update /path/to/project  # update a specific project
 jarvis-graphify update --no-enrich       # reuse summaries; leave changed nodes empty (AI modes)
 jarvis-graphify update --force-libraries # also re-enrich library summaries
-jarvis-graphify update --no-integrate    # skip rule injection
+jarvis-graphify update --no-integrate    # don't refresh existing rules (missing ones still created)
 jarvis-graphify update -v                # verbose — show which nodes are updated
 ```
 

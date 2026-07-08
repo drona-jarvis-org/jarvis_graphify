@@ -81,10 +81,13 @@ Keep each section to 1–2 sentences. Plain text, no markdown inside summaries.
 ```bash
 jarvis-graphify render .
 ```
-Regenerates `graph.html`, `graph_understanding.md` and `feedback.md`; increments
-the scan version (`<project>_v<N>`); records scan metadata (project uuid, machine
-user, machine IP, datetime, path) in `project_meta.json`; and pushes everything to
-the Jarvis server when `jarvis-graphify server-config` has been set.
+(Do NOT add `--no-integrate` here.) Regenerates `graph.html`,
+`graph_understanding.md` and `feedback.md`; increments the scan version
+(`<project>_v<N>`); records scan metadata (project uuid, machine user, machine IP,
+datetime, path) in `project_meta.json`; pushes everything to the Jarvis server when
+`jarvis-graphify server-config` has been set; and (re)stamps the always-apply rules
+so Cursor (`.cursor/rules/jarvis-graphify.mdc`), Claude Code (`CLAUDE.md`) and
+Codex (`AGENTS.md`) consult the knowledge graph by default on every future query.
 
 **Step 5 — feedback.** Record anything wrong or missing (bad summaries, missed
 entities, false-positive sensitive findings) in `jarvis-graphify-out/feedback.md`.

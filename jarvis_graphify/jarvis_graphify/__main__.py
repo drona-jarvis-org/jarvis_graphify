@@ -16,7 +16,7 @@ from .graph_builder import build_graph
 from .renderer import (
     write_graph_json, write_graph_html, write_graph_understanding, write_feedback_md,
 )
-from .integrator import run_integrate
+from .integrator import run_integrate, ensure_integrations
 from .updater import update_graph
 from .metadata import (
     META_FILE, load_project_meta, record_scan, scan_meta_block, snapshot_outputs,
@@ -82,8 +82,27 @@ def _cmd_integrate(args) -> int:
 
 
 def _run_auto_integrate(root: Path, args) -> None:
-    """Auto-inject always-apply rules at the end of scan / update (unless --no-integrate)."""
+    """Auto-inject always-apply rules at the end of every scan / update / render.
+
+    Default: create AND refresh all three (Cursor + Claude Code + Codex).
+    With --no-integrate: existing rules are left untouched, but MISSING ones are
+    still created — a completed scan must always leave the AI tools wired to
+    read the knowledge graph first."""
     if getattr(args, "no_integrate", False):
+        try:
+            created = ensure_integrations(root)
+        except Exception as exc:
+            print(f"  ⚠ integrate skipped: {exc}", file=sys.stderr)
+            return
+        if created:
+            print("\n[auto] Created missing always-apply rules "
+                  "(--no-integrate only skips refreshing existing ones):")
+            for tool, path in created:
+                try:
+                    rel = path.relative_to(root)
+                except ValueError:
+                    rel = path
+                print(f"  ✓ {_INTEGRATE_LABELS.get(tool, tool)}  → {rel}")
         return
     print("\n[auto] Injecting always-apply rules (Cursor · Claude Code · Codex)…")
     try:
@@ -513,7 +532,7 @@ def main(argv: list[str] | None = None) -> int:
     p_update.add_argument("--force-libraries", action="store_true",
                           help="Re-enrich library summaries even if unchanged")
     p_update.add_argument("--no-integrate", action="store_true",
-                          help="Skip auto-injection of Cursor / Claude / Codex rules")
+                          help="Don't refresh existing Cursor / Claude / Codex rules (missing ones are still created)")
     p_update.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")
 
     # ── render ───────────────────────────────────────────────────────────────
@@ -524,7 +543,7 @@ def main(argv: list[str] | None = None) -> int:
     p_render.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
     p_render.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
     p_render.add_argument("--no-integrate", action="store_true",
-                          help="Skip auto-injection of Cursor / Claude / Codex rules")
+                          help="Don't refresh existing Cursor / Claude / Codex rules (missing ones are still created)")
 
     # ── server-config ────────────────────────────────────────────────────────
     p_srv = sub.add_parser(
@@ -600,7 +619,7 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
     p.add_argument("--no-enrich", action="store_true", help="Skip LLM enrichment")
     p.add_argument("--no-integrate", action="store_true",
-                   help="Skip auto-injection of Cursor / Claude / Codex rules")
+                   help="Don't refresh existing Cursor / Claude / Codex rules (missing ones are still created)")
     p.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")
 
 
