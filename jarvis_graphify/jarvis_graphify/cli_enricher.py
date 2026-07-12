@@ -61,6 +61,8 @@ Output contract — follow exactly:
   "WHAT: ...\\nWHY: ...\\nIMPACT: ...\\nEXTEND: ..."
 - Summary format for library entities (kind import):
   "WHAT: ...\\nWHY: ...\\nIMPACT: ...\\nDECAY: LOW|MEDIUM|HIGH — ...\\nVULNERABILITIES: ..."
+- IMPACT must state the blast radius using the entity's measured impact_pct field
+  ("~N% of code entities depend on this") and flag security concerns in the node itself.
 - Quality bar: concrete inputs/outputs, side effects (I/O, network, mutation),
   error behaviour, and reference the connected entities BY NAME (see each
   entity's called_by / calls fields). 1–3 dense sentences per section, no filler.
@@ -87,6 +89,7 @@ def _node_payload(n: CodeNode) -> dict:
         "docstring": (n.docstring or "")[:400],
         "called_by": getattr(n, "callers_ctx", ""),
         "calls": getattr(n, "callees_ctx", ""),
+        "impact_pct": getattr(n, "impact_pct", 0),
     }
 
 

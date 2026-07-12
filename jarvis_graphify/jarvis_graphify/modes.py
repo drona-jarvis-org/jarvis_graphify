@@ -71,7 +71,9 @@ whose `summary` is empty. If there are none, stop — the graph is already curre
 read AT MOST once. Follow the project's own structure and nomenclature (module
 names, domain terms, naming conventions) in every summary. Each node in
 `graph.json` carries `incoming` / `outgoing` arrays (who calls it and what it
-calls, with reasons) — use them for context and reference those entities BY NAME.
+calls, with reasons), an `impact_pct` (measured % of code that depends on it —
+quote it in IMPACT), and libraries carry `lib_meta` (live latest version + OSV
+vulnerabilities) — use all of it and reference entities BY NAME.
 Write into each node's `summary` field:
 - code nodes (`file` / `class` / `function` / `method`):
   `WHAT: ...` newline `WHY: ...` newline `IMPACT: ...` newline `EXTEND: ...`

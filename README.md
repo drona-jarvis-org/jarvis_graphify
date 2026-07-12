@@ -693,6 +693,12 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 - Summaries upgraded to contribution grade: inputs/outputs, side effects, dependent flows named — with caller/callee context fed into every prompt
 - HTML UI overhaul: top toolbar (fit/zoom/physics), entry/exit/sensitive chips, Details · Flow · Structure tabs, connection cards with reasons, smooth scroll/zoom/keyboard navigation
 
+**Deep understanding upgrades**
+- **⚡ Measured blast radius**: every node carries `impact_pct` — the % of code entities that transitively depend on it — quoted in IMPACT summaries, shown as a badge in the UI and in the report
+- **📡 Live library intel (experimental)**: latest version, release date, library age, and OSV.dev vulnerabilities with the exact "fixed in" version — fetched from PyPI/npm at scan time (`--offline` to skip; tolerates corporate proxies)
+- **▶ Start-here pointers**: project and folder nodes tell you where to begin traversing (first ⭐ entry point in their subtree)
+- Folder/package nodes get auto-summaries (contents + starting point), shown as one-line snippets with ellipsis on connection cards and tree tooltips
+
 **Guided configure (`jarvis-graphify configure`, also runs at install time)**
 - Mode picked at install: `custom_intelligence` / `claude` / `cursor` / `codex`
 - `custom_intelligence` then asks for a backend: `jarvis_server` (url + key),

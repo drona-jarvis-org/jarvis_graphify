@@ -28,9 +28,12 @@ def attach_neighbor_context(result) -> None:
             continue
         out.setdefault(e.source, []).append(f"{t} ({e.relation})")
         inc.setdefault(e.target, []).append(f"{s} ({e.relation})")
+    from .graph_builder import compute_impact_pct
+    impact = compute_impact_pct(result.nodes, result.edges)
     for n in result.nodes:
         n.callers_ctx = ", ".join(sorted(set(inc.get(n.id, [])))[:12]) or "(none detected)"
         n.callees_ctx = ", ".join(sorted(set(out.get(n.id, [])))[:12]) or "(none detected)"
+        n.impact_pct = impact.get(n.id, 0)
 
 # ── Per-kind prompt templates ──────────────────────────────────────────────
 
@@ -48,7 +51,7 @@ Analyze this function and answer the four questions in order, each on a new line
 
 WHAT: Mechanics — algorithm, parameters, return value, side effects (I/O, network, state mutation), errors raised.
 WHY: The role it plays in THIS project — which flow/feature needs it, and why it lives here (see who calls it).
-IMPACT: What concretely breaks if it is removed or returns wrong results — name the dependent callers/flows.
+IMPACT: What concretely breaks if it is removed or returns wrong results — name the dependent callers/flows, state the blast radius using the measured structural impact percentage provided below, and flag any security concern visible in this function itself (injection, unvalidated input, secrets, unsafe I/O).
 EXTEND: How to safely modify or extend it — where new logic goes, what contracts/invariants must be preserved.
 
 """ + _QUALITY_BAR + """
@@ -59,6 +62,7 @@ Signature: {snippet}
 Docstring: {docstring}
 Called by: {callers}
 Calls / uses: {callees}
+Structural impact (measured): ~{impact}% of code entities depend on this node.
 """,
 
     "method": """\
@@ -66,7 +70,7 @@ Analyze this class method and answer the four questions in order, each on a new 
 
 WHAT: Mechanics — algorithm, parameters, return value, side effects, errors raised.
 WHY: The responsibility it carries on its class and which flows need it (see who calls it).
-IMPACT: What concretely breaks if removed or wrong — name the dependent callers/flows.
+IMPACT: What concretely breaks if removed or wrong — name the dependent callers/flows, state the blast radius using the measured structural impact percentage provided below, and flag any security concern visible in this method itself.
 EXTEND: How to override or extend safely — contracts and invariants to preserve.
 
 """ + _QUALITY_BAR + """
@@ -77,6 +81,7 @@ Signature: {snippet}
 Docstring: {docstring}
 Called by: {callers}
 Calls / uses: {callees}
+Structural impact (measured): ~{impact}% of code entities depend on this node.
 """,
 
     "class": """\
@@ -84,7 +89,7 @@ Analyze this class and answer the four questions in order, each on a new line pr
 
 WHAT: Responsibility, core state/data it owns, and its key methods' collective behaviour.
 WHY: The domain concept or service it models in THIS project and which flows instantiate/use it.
-IMPACT: What depends on it and what breaks if it is removed or refactored — be specific.
+IMPACT: What depends on it and what breaks if it is removed or refactored — be specific, state the blast radius using the measured structural impact percentage provided below, and flag any security concern in this class itself.
 EXTEND: How to subclass or extend — override points, initialisation requirements, invariants.
 
 """ + _QUALITY_BAR + """
@@ -95,6 +100,7 @@ Declaration: {snippet}
 Docstring: {docstring}
 Used by: {callers}
 Uses: {callees}
+Structural impact (measured): ~{impact}% of code entities depend on this node.
 """,
 
     "file": """\
@@ -102,7 +108,7 @@ Analyze this source file and answer the four questions in order, each on a new l
 
 WHAT: What it contains and implements — its entities and their collective purpose.
 WHY: Its architectural role in the project — which layer/module it belongs to and why.
-IMPACT: What breaks if it is removed or corrupted — name dependent files/flows.
+IMPACT: What breaks if it is removed or corrupted — name dependent files/flows and state the blast radius using the measured structural impact percentage provided below.
 EXTEND: How to add functionality via this file — where new entities belong.
 
 """ + _QUALITY_BAR + """
@@ -110,6 +116,7 @@ EXTEND: How to add functionality via this file — where new entities belong.
 File path: {label}
 Contains / connects to: {callees}
 Referenced by: {callers}
+Structural impact (measured): ~{impact}% of code entities depend on this node.
 """,
 
     "import": """\
@@ -237,6 +244,7 @@ def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False,
             docstring=node.docstring or "(none)",
             callers=getattr(node, "callers_ctx", "(unknown)"),
             callees=getattr(node, "callees_ctx", "(unknown)"),
+            impact=getattr(node, "impact_pct", 0),
         )
 
         if verbose:

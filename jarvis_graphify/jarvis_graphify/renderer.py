@@ -152,6 +152,20 @@ body {
 .conn-label { flex: 1; font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .conn-rel { font-size: 9px; text-transform: uppercase; padding: 1px 6px; border-radius: 8px; flex-shrink: 0; letter-spacing: .05em; }
 .conn-reason { font-size: 11px; color: var(--dim); margin-top: 3px; line-height: 1.45; }
+.conn-sum { font-size: 11px; color: #9fb0d8; margin-top: 3px; line-height: 1.45; font-style: italic; }
+.start-here { display: inline-flex; align-items: center; gap: 6px; margin: 6px 0 10px;
+  background: #221c00; border: 1px solid var(--gold); color: var(--gold);
+  padding: 5px 11px; border-radius: 8px; font-size: 12px; cursor: pointer; }
+.start-here:hover { background: #322a00; }
+.impact-badge { font-size: 10px; padding: 2px 8px; border-radius: 10px; font-weight: 700;
+  background: #2a1600; color: #F28E2B; border: 1px solid #F28E2B; }
+.libintel { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 11px; margin-bottom: 10px; }
+.libintel-title { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .07em; color: #EDC948; margin-bottom: 6px; display: flex; gap: 6px; align-items: center; }
+.exp-tag { font-size: 9px; padding: 1px 6px; border-radius: 8px; background: #241c33; color: #B07AA1; border: 1px solid #B07AA1; }
+.li-row { display: flex; justify-content: space-between; font-size: 11.5px; padding: 2px 0; color: var(--dim); gap: 10px; }
+.li-row b { color: var(--text); font-weight: 600; }
+.li-vuln { font-size: 11px; padding: 4px 0 2px; border-top: 1px solid var(--line); margin-top: 4px; color: #d99; line-height: 1.5; }
+.li-fixed { color: var(--green); }
 
 /* flow */
 #flow-context { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; font-size: 11px; color: var(--dim); display: none; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -286,6 +300,12 @@ const ENTRY_SET = new Set(RAW.entry_points || []);
 const EXIT_SET  = new Set(RAW.exit_points || []);
 const kindColors = { project:'#B07AA1', package:'#9C755F', file:'#4E79A7', class:'#F28E2B', function:'#59A14F', method:'#76B7B2', import:'#E15759' };
 const esc = s => (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+function firstLine(n) {
+  if (!n || !n.summary) return '';
+  let s = n.summary.split('\n')[0].replace(/^WHAT:\s*/i, '').trim();
+  if (!s) return '';
+  return s.length > 95 ? s.slice(0, 95) + '…' : s + (n.summary.includes('\n') ? ' …' : '');
+}
 
 // ── network ──
 const visNodes = new vis.DataSet(RAW.nodes.map(n => ({
@@ -380,7 +400,11 @@ function renderDetails(n) {
   html += `<span class="kind-badge" style="background:${kc}22;color:${kc};border:1px solid ${kc}">${n.kind}</span>`;
   if (n.is_entry_point) html += `<span class="pt-badge pt-entry">⭐ entry · ${esc(n.entry_point_type||'')}</span>`;
   if (n.is_exit_point)  html += `<span class="pt-badge pt-exit">🏁 exit</span>`;
+  if (n.impact_pct > 0 && !['project','package','import'].includes(n.kind))
+    html += `<span class="impact-badge">⚡ ~${n.impact_pct}% of code depends on this</span>`;
   html += '</div>';
+  if (n.start_here && nodeMap[n.start_here.id])
+    html += `<div class="start-here" onclick="focusNode('${n.start_here.id}', true)">▶ Start traversing here: ⭐ ${esc(n.start_here.label)}</div>`;
   html += `<div class="meta-row"><b>Name:</b> ${esc(n.label)}</div>`;
   if (n.file) html += `<div class="meta-row"><b>File:</b> ${esc(n.file)}${n.line ? '&nbsp;:' + n.line : ''}</div>`;
 
@@ -392,6 +416,18 @@ function renderDetails(n) {
     html += '</div>';
   }
 
+  if (n.kind === 'import' && n.lib_meta && (n.lib_meta.registry || n.lib_meta.osv_vuln_count !== undefined)) {
+    const m = n.lib_meta;
+    html += `<div class="libintel"><div class="libintel-title">📡 Live library intel <span class="exp-tag">experimental</span></div>`;
+    if (m.latest_version) html += `<div class="li-row"><span>Latest version (${esc(m.registry||m.ecosystem||'')})</span><b>${esc(m.latest_version)}</b></div>`;
+    if (m.latest_released) html += `<div class="li-row"><span>Latest release</span><b>${esc(m.latest_released)}</b></div>`;
+    if (m.age_years !== undefined) html += `<div class="li-row"><span>Library age</span><b>${m.age_years} years (since ${esc(m.first_released||'?')})</b></div>`;
+    if (m.osv_vuln_count !== undefined) html += `<div class="li-row"><span>Known vulnerabilities (OSV.dev)</span><b>${m.osv_vuln_count}</b></div>`;
+    (m.osv_vulns || []).slice(0, 5).forEach(v => {
+      html += `<div class="li-vuln"><b>${esc(v.id)}</b> — ${esc(v.summary)}<br>${v.fixed_in ? `<span class="li-fixed">✓ fixed in ${esc(v.fixed_in)} — upgrade to resolve</span>` : '<span style="color:#c77">no fixed version published</span>'}</div>`;
+    });
+    html += '</div>';
+  }
   if (n.summary) {
     const secs = parseSummary(n.summary);
     if (secs) {
@@ -424,6 +460,7 @@ function renderConns(dir, items) {
         <span class="conn-rel" style="background:${kc}22;color:${kc};border:1px solid ${kc}">${x.relation}</span>
       </div>
       <div class="conn-reason">${esc(x.reason || '')}</div>
+      ${firstLine(nodeMap[x.id]) ? `<div class="conn-sum">${esc(firstLine(nodeMap[x.id]))}</div>` : ''}
     </div>`;
   }).join('');
   wrap.style.display = 'block';
@@ -499,7 +536,7 @@ function buildTree() {
     const caret = children.length ? `<span class="tree-caret${openDefault ? ' open' : ''}">▶</span>` : '<span class="tree-caret"></span>';
     let html = `<li><div class="tree-row${['function','method'].includes(n.kind) ? ' dim-lbl' : ''}" data-id="${id}">
         ${caret}<span class="tree-icon" style="color:${kindColors[n.kind]||'#888'}">${icons[n.kind]||'•'}</span>
-        <span class="tree-label">${esc(n.label)}${flags}</span>
+        <span class="tree-label" title="${esc(firstLine(n))}">${esc(n.label)}${flags}</span>
         ${children.length ? `<span class="tree-count">${children.length}</span>` : ''}
       </div>`;
     if (children.length) html += `<ul class="tree-kids${openDefault ? ' open' : ''}">${children.map(renderNode).join('')}</ul>`;
@@ -636,7 +673,26 @@ def _node_block_md(n: dict, heading: str = "###") -> list[str]:
         flags += " 🔴`sensitive`"
     loc = f" — `{n['file']}:{n.get('line', 0)}`" if n.get("file") else ""
     lines = [f"{heading} `{n['label']}`{flags}{loc}", ""]
+    if n.get("impact_pct", 0) > 0 and n.get("kind") not in ("project", "package", "import"):
+        lines.append(f"**⚡ Structural impact:** ~{n['impact_pct']}% of code entities depend on this node.")
     lines += _summary_md(n)
+    if n.get("kind") == "import" and n.get("lib_meta"):
+        m = n["lib_meta"]
+        if m.get("latest_version") or m.get("osv_vuln_count") is not None:
+            lines.append("")
+            lines.append("**📡 Live library intel** *(experimental — fetched from "
+                         f"{m.get('registry', m.get('ecosystem', 'registry'))} + OSV.dev)*:")
+            if m.get("latest_version"):
+                lines.append(f"- Latest version: **{m['latest_version']}**"
+                             + (f" (released {m['latest_released']})" if m.get("latest_released") else ""))
+            if m.get("age_years") is not None:
+                lines.append(f"- Library age: **{m['age_years']} years** (first release {m.get('first_released','?')})")
+            if m.get("osv_vuln_count") is not None:
+                lines.append(f"- Known vulnerabilities (OSV.dev): **{m['osv_vuln_count']}**")
+            for v in (m.get("osv_vulns") or [])[:5]:
+                fix = (f" — ✓ **fixed in {v['fixed_in']}**, upgrade to resolve"
+                       if v.get("fixed_in") else " — ⚠ no fixed version published")
+                lines.append(f"  - `{v['id']}`: {v['summary']}{fix}")
     conns = _connections_md(n)
     if conns:
         lines.append("")
@@ -709,6 +765,12 @@ def write_graph_understanding(graph: dict, out_dir: Path, project_path: str = ".
         "> connections (who calls it and what it calls — with reasons).",
         "",
     ]
+
+    # ── Where to start reading ───────────────────────────────────────────
+    proj = next((n for n in nodes if n.get("kind") == "project"), None)
+    if proj and proj.get("start_here"):
+        sh = proj["start_here"]
+        lines += [f"**▶ Start traversing the code at:** ⭐ `{sh['label']}` (`{sh.get('file','')}`)", ""]
 
     # ── Project structure ────────────────────────────────────────────────
     lines += ["---", "", "## 🗂 Project Structure", ""]
@@ -788,8 +850,12 @@ def write_graph_understanding(graph: dict, out_dir: Path, project_path: str = ".
         if n["kind"] in ("class", "function", "method"):
             entities_by_file[n["file"]].append(n)
 
+    pkg_by_path = {n.get("file", ""): n for n in nodes if n.get("kind") == "package"}
     for d in sorted(by_dir):
         lines.append(f"### 📁 `{d}/`" if d != "(project root)" else "### 📁 project root")
+        pkg = pkg_by_path.get(d)
+        if pkg and pkg.get("summary"):
+            lines.append(f"*{pkg['summary'].splitlines()[0]}*")
         lines.append("")
         for f in sorted(by_dir[d], key=lambda x: x["file"]):
             lines += _node_block_md(f, heading="####")

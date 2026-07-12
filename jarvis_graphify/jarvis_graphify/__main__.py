@@ -10,6 +10,7 @@ from .config import load_gate_config, create_settings, load_exclusions, load_set
 from .scanner import scan_directory
 from .enricher import enrich_nodes, preflight_llm, attach_neighbor_context
 from .cli_enricher import find_cli, enrich_nodes_via_cli
+from .lib_intel import enrich_libraries_online
 
 _CLI_HINTS = {"claude": "`claude` CLI", "cursor": "`cursor-agent` CLI", "codex": "`codex` CLI"}
 from .graph_builder import build_graph
@@ -119,6 +120,22 @@ def _run_auto_integrate(root: Path, args) -> None:
         print(f"  ⚠ integrate skipped: {exc}", file=sys.stderr)
 
 
+
+def _run_lib_intel(nodes, args) -> None:
+    """EXPERIMENTAL — fetch latest version / age / OSV vulnerabilities for every
+    library from PyPI / npm / OSV.dev. Skipped with --offline; silent when the
+    registries are unreachable."""
+    if getattr(args, "offline", False):
+        return
+    print("\n[experimental] Live library intelligence (PyPI · npm · OSV.dev)…")
+    try:
+        done = enrich_libraries_online(nodes, verbose=getattr(args, "verbose", False))
+        print(f"  {done} librar{'y' if done == 1 else 'ies'} enriched with latest version + known vulnerabilities"
+              if done else "  no registry reachable — skipped (offline?)")
+    except Exception as exc:
+        print(f"  ⚠ skipped: {exc}", file=sys.stderr)
+
+
 # ── shared output pipeline ────────────────────────────────────────────────────
 
 def _finalise_outputs(root: Path, out_dir: Path, graph: dict, scan_type: str):
@@ -199,6 +216,7 @@ def _cmd_scan(args) -> int:
     print("\n[1/3] Scanning codebase…")
     result = scan_directory(root, exclusions=exclusions)
     attach_neighbor_context(result)
+    _run_lib_intel(result.nodes, args)
     n_code  = sum(1 for n in result.nodes if n.kind != "import")
     n_libs  = sum(1 for n in result.nodes if n.kind == "import")
     n_eps   = sum(1 for n in result.nodes if n.is_entry_point)
@@ -351,6 +369,7 @@ def _cmd_update(args) -> int:
         enrich=not args.no_enrich and not use_cli,
     )
     attach_neighbor_context(result)
+    _run_lib_intel(result.nodes, args)
 
     n_reused = len(result.nodes) - n_enriched
     n_eps = sum(1 for n in result.nodes if n.is_entry_point)
@@ -437,6 +456,7 @@ def _cmd_render(args) -> int:
         return 1
 
     graph.pop("scan_meta", None)  # re-stamped by _finalise_outputs
+    _run_lib_intel(graph.get("nodes", []), args)
     n_empty = sum(1 for n in graph.get("nodes", [])
                   if not n.get("summary") and n.get("kind") not in ("project", "package"))
     if n_empty:
@@ -532,6 +552,8 @@ def main(argv: list[str] | None = None) -> int:
     p_update.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
     p_update.add_argument("--no-enrich", action="store_true",
                           help="Reuse existing summaries; leave changed nodes empty (AI modes)")
+    p_update.add_argument("--offline", action="store_true",
+                          help="Skip the experimental live library intelligence")
     p_update.add_argument("--force-libraries", action="store_true",
                           help="Re-enrich library summaries even if unchanged")
     p_update.add_argument("--no-integrate", action="store_true",
@@ -545,6 +567,8 @@ def main(argv: list[str] | None = None) -> int:
     )
     p_render.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
     p_render.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
+    p_render.add_argument("--offline", action="store_true",
+                          help="Skip the experimental live library intelligence")
     p_render.add_argument("--no-integrate", action="store_true",
                           help="Don't refresh existing Cursor / Claude / Codex rules (missing ones are still created)")
 
@@ -621,6 +645,8 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
     p.add_argument("path", nargs="?", default=".", help="Directory to analyse (default: .)")
     p.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
     p.add_argument("--no-enrich", action="store_true", help="Skip LLM enrichment")
+    p.add_argument("--offline", action="store_true",
+                   help="Skip the experimental live library intelligence (PyPI/npm/OSV.dev)")
     p.add_argument("--no-integrate", action="store_true",
                    help="Don't refresh existing Cursor / Claude / Codex rules (missing ones are still created)")
     p.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")

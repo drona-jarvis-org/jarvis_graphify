@@ -90,6 +90,42 @@ def _edge_reason(relation: str, src_label: str, dst_label: str,
     return f"`{src_label}` is connected to `{dst_label}` ({relation})"
 
 
+# ── Structural impact ──────────────────────────────────────────────────────
+
+def compute_impact_pct(nodes, edges) -> dict[str, int]:
+    """% of code entities that transitively depend on each node.
+
+    Dependency edges: A calls/imports/inherits B  ⇒  A depends on B.
+    impact(B) = |transitive dependents of B| / |code nodes| × 100.
+    Used both in enrichment prompts and rendered as the blast-radius badge."""
+    rev: dict[str, list[str]] = defaultdict(list)
+    for e in edges:
+        src = e.source if hasattr(e, "source") else e["from"]
+        dst = e.target if hasattr(e, "target") else e["to"]
+        rel = e.relation if hasattr(e, "relation") else e["relation"]
+        if rel in ("calls", "imports", "inherits"):
+            rev[dst].append(src)          # dst ← depended on by src
+
+    code_ids = [getattr(n, "id", None) or n["id"] for n in nodes
+                if (getattr(n, "kind", None) or n.get("kind")) in
+                ("file", "class", "function", "method")]
+    total = max(len(code_ids), 1)
+
+    impact: dict[str, int] = {}
+    for n in nodes:
+        nid = getattr(n, "id", None) or n["id"]
+        seen: set[str] = set()
+        stack = list(rev.get(nid, []))
+        while stack:
+            cur = stack.pop()
+            if cur in seen:
+                continue
+            seen.add(cur)
+            stack.extend(rev.get(cur, []))
+        impact[nid] = round(len(seen & set(code_ids)) * 100 / total)
+    return impact
+
+
 # ── Package hierarchy ──────────────────────────────────────────────────────
 
 def _package_nodes_and_edges(result: ScanResult, project_name: str):
@@ -257,6 +293,51 @@ def build_graph(result: ScanResult, project_name: str = "project") -> dict:
         node_map[nid]["is_exit_point"] = True
     for n in vis_nodes:
         n.setdefault("is_exit_point", False)
+
+    # ── Structural impact % (blast radius) ──────────────────────────────────
+    impact = compute_impact_pct(vis_nodes, vis_edges)
+    for n in vis_nodes:
+        n["impact_pct"] = impact.get(n["id"], 0)
+
+    # ── Package/project auto-summaries + traversal starting point ──────────
+    contains_kids: dict[str, list[str]] = defaultdict(list)
+    for e in vis_edges:
+        if e["relation"] == "contains":
+            contains_kids[e["from"]].append(e["to"])
+
+    def _subtree(nid: str) -> list[str]:
+        out, stack = [], list(contains_kids.get(nid, []))
+        while stack:
+            cur = stack.pop()
+            out.append(cur)
+            stack.extend(contains_kids.get(cur, []))
+        return out
+
+    for n in vis_nodes:
+        if n["kind"] not in ("project", "package"):
+            continue
+        desc = [node_map[d] for d in _subtree(n["id"]) if d in node_map]
+        kinds = defaultdict(int)
+        for d in desc:
+            kinds[d["kind"]] += 1
+        entries = [d for d in desc if d.get("is_entry_point")]
+        entries.sort(key=lambda d: (d["kind"] != "function", d["label"]))
+        parts = []
+        if kinds.get("package"):
+            parts.append(f"{kinds['package']} subfolder(s)")
+        if kinds.get("file"):
+            parts.append(f"{kinds['file']} file(s)")
+        n_ent = kinds.get("class", 0) + kinds.get("function", 0) + kinds.get("method", 0)
+        if n_ent:
+            parts.append(f"{n_ent} code entities")
+        label = "Project root" if n["kind"] == "project" else "Folder"
+        auto = f"{label} with " + (", ".join(parts) if parts else "no scanned content") + "."
+        if entries:
+            n["start_here"] = {"id": entries[0]["id"], "label": entries[0]["label"],
+                               "file": entries[0].get("file", "")}
+            auto += f" Start traversing at ⭐ {entries[0]['label']}."
+        if not n.get("summary"):
+            n["summary"] = auto
 
     sensitive_ids = [n["id"] for n in vis_nodes if n.get("is_sensitive")]
 
