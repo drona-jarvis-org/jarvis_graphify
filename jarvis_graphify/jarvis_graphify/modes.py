@@ -69,13 +69,21 @@ whose `summary` is empty. If there are none, stop — the graph is already curre
 
 **Step 3 — enrich.** Group the empty-summary nodes by `file` so each source file is
 read AT MOST once. Follow the project's own structure and nomenclature (module
-names, domain terms, naming conventions) in every summary. Write into each node's
-`summary` field in `graph.json`:
+names, domain terms, naming conventions) in every summary. Each node in
+`graph.json` carries `incoming` / `outgoing` arrays (who calls it and what it
+calls, with reasons) — use them for context and reference those entities BY NAME.
+Write into each node's `summary` field:
 - code nodes (`file` / `class` / `function` / `method`):
   `WHAT: ...` newline `WHY: ...` newline `IMPACT: ...` newline `EXTEND: ...`
 - library nodes (`import`):
   `WHAT / WHY / IMPACT / DECAY: LOW|MEDIUM|HIGH — ... / VULNERABILITIES: ...`
-Keep each section to 1–2 sentences. Plain text, no markdown inside summaries.
+Quality bar: written for someone contributing a change today — concrete
+inputs/outputs, side effects, error behaviour, dependent flows named. 1–3 dense
+sentences per section, plain text, no filler.
+VULNERABILITIES must NEVER be just "not known"/"none": name specific CVEs when you
+know them, otherwise state that AND give the inherent risk classes for the library
+type, what to audit in this project's usage, ending with "Verify the pinned
+version against OSV.dev / GitHub Advisories."
 
 **Step 4 — finalise, version and publish:**
 ```bash

@@ -48,8 +48,10 @@ def find_cli(mode: str) -> str | None:
 # ── Prompt ────────────────────────────────────────────────────────────────────
 
 _BATCH_PROMPT = """\
-You are enriching a code knowledge graph. For EVERY entity in the JSON array
-below, write a working summary.
+You are building a code knowledge index used by AI coding agents and by humans
+onboarding onto this project. For EVERY entity in the JSON array below, write a
+working summary that lets a reader understand and modify the entity WITHOUT
+opening the source file.
 
 Output contract — follow exactly:
 - Return ONLY one JSON object: {{"<entity id>": "<summary>", ...}} — every id, no extras.
@@ -59,8 +61,15 @@ Output contract — follow exactly:
   "WHAT: ...\\nWHY: ...\\nIMPACT: ...\\nEXTEND: ..."
 - Summary format for library entities (kind import):
   "WHAT: ...\\nWHY: ...\\nIMPACT: ...\\nDECAY: LOW|MEDIUM|HIGH — ...\\nVULNERABILITIES: ..."
-- 1–2 sentences per section. Plain text inside summaries, no markdown.
-- Use the project's own naming and terminology visible in the snippets.
+- Quality bar: concrete inputs/outputs, side effects (I/O, network, mutation),
+  error behaviour, and reference the connected entities BY NAME (see each
+  entity's called_by / calls fields). 1–3 dense sentences per section, no filler.
+- VULNERABILITIES: NEVER answer only "not known"/"none". Name specific CVEs when
+  you recall them; otherwise say so AND describe the inherent risk classes for
+  this library type, what to audit in this usage, and end with "Verify the
+  pinned version against OSV.dev / GitHub Advisories."
+- Plain text inside summaries, no markdown. Use the project's own naming and
+  terminology visible in the snippets.
 
 Entities:
 {entities_json}
@@ -76,6 +85,8 @@ def _node_payload(n: CodeNode) -> dict:
         "line": n.line,
         "snippet": (n.source_snippet or "")[:800],
         "docstring": (n.docstring or "")[:400],
+        "called_by": getattr(n, "callers_ctx", ""),
+        "calls": getattr(n, "callees_ctx", ""),
     }
 
 

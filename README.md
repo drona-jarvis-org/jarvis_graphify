@@ -683,6 +683,16 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 
 ### v1.2.0 (refresh) — Setup modes, guided configure, versioned scans, scan metadata, Jarvis server push
 
+**Graph intelligence upgrades**
+- Real **call-graph extraction** (Python AST): `calls` edges connect functions/methods/classes across files
+- **Entry → exit flows**: exit points (terminal code) detected and shown alongside entry points; Flow tab walks entry→exit step by step
+- **Project-structure hierarchy**: project → packages/folders → files → entities as first-class graph nodes; 🗂 Structure tree in the HTML and an ASCII project tree in graph_understanding.md
+- **Per-node connections with reasons**: every node lists "called/referenced by" and "calls/uses" with a why for each edge (both directions), in graph.json, the report, and the HTML sidebar
+- `.env` files always flagged sensitive (by nature), even when no secret pattern matches; local packages no longer misdetected as third-party libraries
+- Library VULNERABILITIES never answer just "not known" — specific CVEs or inherent risk classes + "verify against OSV.dev"
+- Summaries upgraded to contribution grade: inputs/outputs, side effects, dependent flows named — with caller/callee context fed into every prompt
+- HTML UI overhaul: top toolbar (fit/zoom/physics), entry/exit/sensitive chips, Details · Flow · Structure tabs, connection cards with reasons, smooth scroll/zoom/keyboard navigation
+
 **Guided configure (`jarvis-graphify configure`, also runs at install time)**
 - Mode picked at install: `custom_intelligence` / `claude` / `cursor` / `codex`
 - `custom_intelligence` then asks for a backend: `jarvis_server` (url + key),

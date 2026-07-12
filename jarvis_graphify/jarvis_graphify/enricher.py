@@ -6,77 +6,131 @@ from .llm import call_llm
 from .scanner import CodeNode, NodeKind, _CODE_EXTENSIONS
 
 _SYSTEM = (
-    "You are a senior software architect performing a deep code review. "
-    "Answer in structured plain text. Be specific, technical, and concise. "
-    "Do NOT repeat the entity name in the opening sentence. Output plain text only — no markdown."
+    "You are a senior software architect building a code knowledge index used by "
+    "AI coding agents (Claude, Cursor, Codex) and by humans onboarding onto the "
+    "project. Your summaries must let a reader understand and modify the entity "
+    "WITHOUT opening the source file. Be specific and technical: name concrete "
+    "inputs, outputs, side effects, and the connected entities by name. Never be "
+    "generic or padded. Answer in structured plain text — no markdown. "
+    "Do NOT repeat the entity name in the opening sentence."
 )
+
+
+def attach_neighbor_context(result) -> None:
+    """Attach caller/callee context strings to nodes so summaries can reference
+    the real connections (who calls this, what it calls)."""
+    label_of = {n.id: n.label for n in result.nodes}
+    inc: dict[str, list[str]] = {}
+    out: dict[str, list[str]] = {}
+    for e in result.edges:
+        s, t = label_of.get(e.source), label_of.get(e.target)
+        if not s or not t:
+            continue
+        out.setdefault(e.source, []).append(f"{t} ({e.relation})")
+        inc.setdefault(e.target, []).append(f"{s} ({e.relation})")
+    for n in result.nodes:
+        n.callers_ctx = ", ".join(sorted(set(inc.get(n.id, [])))[:12]) or "(none detected)"
+        n.callees_ctx = ", ".join(sorted(set(out.get(n.id, [])))[:12]) or "(none detected)"
 
 # ── Per-kind prompt templates ──────────────────────────────────────────────
 
+_QUALITY_BAR = """\
+Quality bar (applies to every section):
+- Write for someone contributing a change TODAY: concrete inputs/outputs, side effects
+  (I/O, network, mutation), error behaviour, and invariants that must hold.
+- Reference the connected entities BY NAME (callers, callees, containing class/file)
+  so a reader can navigate the graph without opening source files.
+- 1–3 information-dense sentences per section. No filler like "this is important"."""
+
 _PROMPTS: dict[str, str] = {
     "function": """\
-Analyze this function and answer the following four questions in order, each on a new line prefixed with its label:
+Analyze this function and answer the four questions in order, each on a new line prefixed with its label:
 
-WHAT: What does this function do mechanically? Describe its algorithm, inputs, and outputs.
-WHY: Why does this function exist in the project? What business or technical need does it serve?
-IMPACT: What breaks or degrades if this function is removed or incorrect? What other parts depend on it?
-EXTEND: How would a developer extend or modify this function? What are the key extension points?
+WHAT: Mechanics — algorithm, parameters, return value, side effects (I/O, network, state mutation), errors raised.
+WHY: The role it plays in THIS project — which flow/feature needs it, and why it lives here (see who calls it).
+IMPACT: What concretely breaks if it is removed or returns wrong results — name the dependent callers/flows.
+EXTEND: How to safely modify or extend it — where new logic goes, what contracts/invariants must be preserved.
+
+""" + _QUALITY_BAR + """
 
 Function name: {label}
 File: {file} line {line}
 Signature: {snippet}
 Docstring: {docstring}
+Called by: {callers}
+Calls / uses: {callees}
 """,
 
     "method": """\
-Analyze this class method and answer the following four questions in order, each on a new line prefixed with its label:
+Analyze this class method and answer the four questions in order, each on a new line prefixed with its label:
 
-WHAT: What does this method do mechanically? Describe its algorithm, inputs, and outputs.
-WHY: Why does this method exist on this class? What responsibility does it carry?
-IMPACT: What breaks or degrades if this method is removed or incorrect?
-EXTEND: How would a developer override or extend this method?
+WHAT: Mechanics — algorithm, parameters, return value, side effects, errors raised.
+WHY: The responsibility it carries on its class and which flows need it (see who calls it).
+IMPACT: What concretely breaks if removed or wrong — name the dependent callers/flows.
+EXTEND: How to override or extend safely — contracts and invariants to preserve.
+
+""" + _QUALITY_BAR + """
 
 Method name: {label}
 File: {file} line {line}
 Signature: {snippet}
 Docstring: {docstring}
+Called by: {callers}
+Calls / uses: {callees}
 """,
 
     "class": """\
-Analyze this class and answer the following four questions in order, each on a new line prefixed with its label:
+Analyze this class and answer the four questions in order, each on a new line prefixed with its label:
 
-WHAT: What is this class responsible for? Describe its core data and behaviour.
-WHY: Why does this class exist in the project? What domain concept does it model or what service does it provide?
-IMPACT: What parts of the system depend on this class? What breaks if it is removed or refactored?
-EXTEND: How would a developer subclass or extend this class? What are the key override points?
+WHAT: Responsibility, core state/data it owns, and its key methods' collective behaviour.
+WHY: The domain concept or service it models in THIS project and which flows instantiate/use it.
+IMPACT: What depends on it and what breaks if it is removed or refactored — be specific.
+EXTEND: How to subclass or extend — override points, initialisation requirements, invariants.
+
+""" + _QUALITY_BAR + """
 
 Class name: {label}
 File: {file} line {line}
 Declaration: {snippet}
 Docstring: {docstring}
+Used by: {callers}
+Uses: {callees}
 """,
 
     "file": """\
-Analyze this source file and answer the following four questions in order, each on a new line prefixed with its label:
+Analyze this source file and answer the four questions in order, each on a new line prefixed with its label:
 
-WHAT: What does this file contain and implement?
-WHY: What role does this file play in the overall project architecture?
-IMPACT: What would break if this file were removed or corrupted?
-EXTEND: How would a developer add new functionality to or via this file?
+WHAT: What it contains and implements — its entities and their collective purpose.
+WHY: Its architectural role in the project — which layer/module it belongs to and why.
+IMPACT: What breaks if it is removed or corrupted — name dependent files/flows.
+EXTEND: How to add functionality via this file — where new entities belong.
+
+""" + _QUALITY_BAR + """
 
 File path: {label}
+Contains / connects to: {callees}
+Referenced by: {callers}
 """,
 
     "import": """\
 Analyze this third-party library used in a software project and answer all five questions in order, each on a new line prefixed with its label:
 
-WHAT: What does this library do? Describe its core purpose and main capabilities.
-WHY: Why is it likely used in this project? What specific problem does it solve here?
-IMPACT: What features or functionality would break if this library were removed?
-DECAY: What is the decay risk of this library? Is it actively maintained, nearing end-of-life, or known to have poor long-term support? Rate: LOW / MEDIUM / HIGH and explain briefly.
-VULNERABILITIES: Based on your training knowledge, list any well-known CVEs or security issues associated with this library (common injection risks, deserialization issues, prototype pollution, etc.). If none are well-known, say "No widely known vulnerabilities."
+WHAT: Core purpose and main capabilities of this library.
+WHY: The specific problem it solves in THIS project (see which files/functions use it).
+IMPACT: Which features/flows break if it is removed — name them.
+DECAY: Maintenance risk — actively maintained, ageing, or end-of-life? Rate LOW / MEDIUM / HIGH and justify.
+VULNERABILITIES: Security assessment. NEVER answer only "not known" or "none". Either
+  (a) name specific well-known CVEs / advisories with their issue class, or
+  (b) if you recall no specific CVE, state that explicitly AND describe the inherent risk
+      classes for this library type (e.g. SSRF/redirect handling for HTTP clients,
+      deserialization for parsers, injection for template engines), what a reviewer should
+      audit in this project's usage, and finish with: "Verify the pinned version against
+      OSV.dev / GitHub Advisories."
+
+""" + _QUALITY_BAR + """
 
 Library name: {label}
+Used by: {callers}
 """,
 }
 
@@ -181,6 +235,8 @@ def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False,
             line=getattr(node, "line", 0),
             snippet=node.source_snippet or "(not available)",
             docstring=node.docstring or "(none)",
+            callers=getattr(node, "callers_ctx", "(unknown)"),
+            callees=getattr(node, "callees_ctx", "(unknown)"),
         )
 
         if verbose:

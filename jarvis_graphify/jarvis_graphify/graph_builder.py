@@ -4,7 +4,9 @@ import json
 from collections import defaultdict, deque
 from .scanner import ScanResult, NodeKind
 
-_KIND_COLORS: dict[NodeKind, str] = {
+_KIND_COLORS: dict = {
+    "project":  "#B07AA1",
+    "package":  "#9C755F",
     "file":     "#4E79A7",
     "class":    "#F28E2B",
     "function": "#59A14F",
@@ -12,7 +14,9 @@ _KIND_COLORS: dict[NodeKind, str] = {
     "import":   "#E15759",
 }
 
-_KIND_SHAPES: dict[NodeKind, str] = {
+_KIND_SHAPES: dict = {
+    "project":  "hexagon",
+    "package":  "hexagon",
     "file":     "box",
     "class":    "ellipse",
     "function": "dot",
@@ -66,10 +70,63 @@ def compute_traversals(entry_ids: list[str], edges: list[dict]) -> dict[str, lis
     return {eid: _bfs_traversal(eid, adj) for eid in entry_ids}
 
 
+# ── Edge reasons ───────────────────────────────────────────────────────────
+
+def _edge_reason(relation: str, src_label: str, dst_label: str,
+                 dst_kind: str = "") -> str:
+    """Human-readable reason why two nodes are connected."""
+    if relation == "contains":
+        return f"`{dst_label}` is defined inside `{src_label}` — structural ownership"
+    if relation == "calls":
+        if dst_kind == "class":
+            return f"`{src_label}` instantiates/uses class `{dst_label}` as part of its logic"
+        if dst_kind == "import":
+            return f"`{src_label}` invokes the `{dst_label}` library to delegate work to it"
+        return f"`{src_label}` calls `{dst_label}` during execution — it depends on `{dst_label}`'s result or side effects"
+    if relation == "imports":
+        return f"`{src_label}` imports the `{dst_label}` library to use its capabilities"
+    if relation == "inherits":
+        return f"`{src_label}` subclasses `{dst_label}` — it extends or overrides its behaviour"
+    return f"`{src_label}` is connected to `{dst_label}` ({relation})"
+
+
+# ── Package hierarchy ──────────────────────────────────────────────────────
+
+def _package_nodes_and_edges(result: ScanResult, project_name: str):
+    """Synthesize project/package (folder) nodes so the graph mirrors the
+    real directory structure: project → packages → subfolders → files."""
+    pkg_nodes: list[dict] = []
+    pkg_edges: list[tuple[str, str]] = []   # (parent_id, child_id)
+    seen_pkgs: set[str] = set()
+
+    root_id = "__project__"
+    pkg_nodes.append({"id": root_id, "label": project_name, "kind": "project",
+                      "file": "", "line": 0, "path": ""})
+
+    file_nodes = [n for n in result.nodes if n.kind == "file"]
+    for fn in file_nodes:
+        parts = fn.file.split("/")
+        parent = root_id
+        for depth in range(len(parts) - 1):
+            pkg_path = "/".join(parts[:depth + 1])
+            pkg_id = "__pkg__" + pkg_path.replace("/", "_").replace(".", "_").lower()
+            if pkg_id not in seen_pkgs:
+                seen_pkgs.add(pkg_id)
+                pkg_nodes.append({"id": pkg_id, "label": parts[depth] + "/",
+                                  "kind": "package", "file": pkg_path, "line": 0,
+                                  "path": pkg_path})
+            pkg_edges.append((parent, pkg_id))
+            parent = pkg_id
+        pkg_edges.append((parent, fn.id))
+
+    return pkg_nodes, pkg_edges
+
+
 # ── Main builder ───────────────────────────────────────────────────────────
 
-def build_graph(result: ScanResult) -> dict:
-    """Return a vis.js-compatible graph dict with nodes, edges, entry points, and traversals."""
+def build_graph(result: ScanResult, project_name: str = "project") -> dict:
+    """Return a vis.js-compatible graph dict with nodes, edges, package
+    hierarchy, entry/exit points, per-node connection reasons, and traversals."""
     node_ids = {n.id for n in result.nodes}
 
     vis_nodes = []
@@ -124,25 +181,82 @@ def build_graph(result: ScanResult) -> dict:
             "lib_meta": lib_meta,
         })
 
+    # ── Package / folder hierarchy nodes (graph mirrors the project tree) ──
+    pkg_nodes, pkg_edges = _package_nodes_and_edges(result, project_name)
+    for p in pkg_nodes:
+        vis_nodes.append({
+            "id": p["id"], "label": p["label"], "kind": p["kind"],
+            "file": p["file"], "line": 0, "summary": "", "enrich_error": "",
+            "docstring": "", "color": _KIND_COLORS[p["kind"]],
+            "shape": _KIND_SHAPES[p["kind"]],
+            "size": 30 if p["kind"] == "project" else 22,
+            "is_entry_point": False, "entry_point_type": "",
+            "is_sensitive": False, "sensitive_meta": {},
+            "title": (f"{p['kind']}: {p['label']}"), "lib_meta": {},
+        })
+    all_ids = {n["id"] for n in vis_nodes}
+
     vis_edges = []
     seen_edges: set[tuple] = set()
-    for e in result.edges:
-        if e.source not in node_ids or e.target not in node_ids:
-            continue
-        key = (e.source, e.target, e.relation)
+
+    def _add_edge(src: str, dst: str, relation: str):
+        if src not in all_ids or dst not in all_ids:
+            return
+        key = (src, dst, relation)
         if key in seen_edges:
-            continue
+            return
         seen_edges.add(key)
         vis_edges.append({
-            "from": e.source,
-            "to": e.target,
-            "relation": e.relation,
-            "color": {"color": _EDGE_COLORS.get(e.relation, "#888888"), "opacity": 0.7},
+            "from": src, "to": dst, "relation": relation,
+            "color": {"color": _EDGE_COLORS.get(relation, "#888888"), "opacity": 0.7},
             "arrows": "to",
-            "title": e.relation,
+            "title": relation,
         })
 
-    traversals = compute_traversals(entry_point_ids, vis_edges)
+    for parent, child in pkg_edges:
+        _add_edge(parent, child, "contains")
+    for e in result.edges:
+        _add_edge(e.source, e.target, e.relation)
+
+    node_map = {n["id"]: n for n in vis_nodes}
+
+    # ── Per-node connections with reasons (both directions) ────────────────
+    for n in vis_nodes:
+        n["incoming"] = []   # who calls / contains / imports this node, and why
+        n["outgoing"] = []   # what this node calls / contains / imports, and why
+    for e in vis_edges:
+        src, dst = node_map.get(e["from"]), node_map.get(e["to"])
+        if not src or not dst:
+            continue
+        reason = _edge_reason(e["relation"], src["label"], dst["label"], dst.get("kind", ""))
+        src["outgoing"].append({"id": dst["id"], "label": dst["label"],
+                                "kind": dst["kind"], "relation": e["relation"],
+                                "reason": reason})
+        dst["incoming"].append({"id": src["id"], "label": src["label"],
+                                "kind": src["kind"], "relation": e["relation"],
+                                "reason": reason})
+
+    # ── Traversals + exit points (execution flow, imports excluded) ────────
+    flow_edges = [e for e in vis_edges
+                  if e["relation"] in ("calls", "contains")
+                  and not e["from"].startswith(("__pkg__", "__project__"))
+                  and not e["to"].startswith(("__pkg__", "__project__"))]
+    traversals = compute_traversals(entry_point_ids, flow_edges)
+
+    call_out = {e["from"] for e in vis_edges if e["relation"] == "calls"
+                and node_map.get(e["to"], {}).get("kind") != "import"}
+    reachable: set = set()
+    for path in traversals.values():
+        reachable.update(path)
+    exit_point_ids = [
+        nid for nid in reachable
+        if node_map.get(nid, {}).get("kind") in ("function", "method")
+        and nid not in call_out
+    ]
+    for nid in exit_point_ids:
+        node_map[nid]["is_exit_point"] = True
+    for n in vis_nodes:
+        n.setdefault("is_exit_point", False)
 
     sensitive_ids = [n["id"] for n in vis_nodes if n.get("is_sensitive")]
 
@@ -150,6 +264,7 @@ def build_graph(result: ScanResult) -> dict:
         "nodes": vis_nodes,
         "edges": vis_edges,
         "entry_points": entry_point_ids,
+        "exit_points": exit_point_ids,
         "traversals": traversals,
         "sensitive_files": sensitive_ids,
     }

@@ -57,6 +57,8 @@ class CodeNode:
     entry_point_type: str = ""   # "main" | "cli" | "route" | "entrypoint"
     # sensitive data detection (file nodes only)
     sensitive_meta: dict = field(default_factory=dict)
+    # names invoked inside this entity's body (resolved to call edges post-scan)
+    raw_calls: list = field(default_factory=list)
 
 
 @dataclass
@@ -149,6 +151,25 @@ def _detect_entry_point(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[b
     return False, ""
 
 
+def _called_names(scope: ast.AST) -> list[str]:
+    """Collect names invoked inside a scope: foo() → foo, obj.bar() → bar,
+    requests.get() → requests + get. Resolved to edges after the full scan."""
+    names: set[str] = set()
+    for sub in ast.walk(scope):
+        if isinstance(sub, ast.Call):
+            f = sub.func
+            if isinstance(f, ast.Name):
+                names.add(f.id)
+            elif isinstance(f, ast.Attribute):
+                names.add(f.attr)
+                root = f.value
+                while isinstance(root, ast.Attribute):
+                    root = root.value
+                if isinstance(root, ast.Name):
+                    names.add(root.id)
+    return sorted(names)
+
+
 def _get_docstring(node: ast.AST) -> str:
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
         if (node.body and isinstance(node.body[0], ast.Expr)
@@ -230,6 +251,7 @@ def _scan_python(path: Path, root: Path, result: ScanResult, exclusions: dict | 
                         kind="method", file=rel, line=item.lineno,
                         source_snippet=msnippet.strip(),
                         docstring=_get_docstring(item),
+                        raw_calls=_called_names(item),
                     ))
                     result.edges.append(CodeEdge(cls_id, meth_id, "contains"))
 
@@ -244,11 +266,13 @@ def _scan_python(path: Path, root: Path, result: ScanResult, exclusions: dict | 
                 line=node.lineno, source_snippet=snippet.strip(),
                 docstring=_get_docstring(node),
                 is_entry_point=is_ep, entry_point_type=ep_type,
+                raw_calls=_called_names(node),
             )
             result.nodes.append(fn_node)
             result.edges.append(CodeEdge(file_id, fn_id, "contains"))
 
-    # detect `if __name__ == "__main__"` block — mark file as entry point
+    # detect `if __name__ == "__main__"` block — mark file as entry point and
+    # attribute the calls made inside it (e.g. main()) to the file node
     for node in tree.body:
         if isinstance(node, ast.If):
             test = node.test
@@ -256,11 +280,11 @@ def _scan_python(path: Path, root: Path, result: ScanResult, exclusions: dict | 
                     and isinstance(test.left, ast.Name) and test.left.id == "__name__"
                     and any(isinstance(c, ast.Constant) and c.value == "__main__"
                             for c in test.comparators)):
-                # mark the file node as an entry point
                 for n in result.nodes:
                     if n.id == file_id:
                         n.is_entry_point = True
                         n.entry_point_type = "main"
+                        n.raw_calls = sorted(set(n.raw_calls) | set(_called_names(node)))
                         break
 
 
@@ -384,7 +408,21 @@ def _scan_sensitive_only(path: Path, root: Path, result: ScanResult,
 
     sensitive_meta = summarise_findings(scan_file_for_sensitive(path))
     if not sensitive_meta.get("is_sensitive"):
-        return  # clean file — no node added, keeps graph uncluttered
+        if _is_env_file(path):
+            # Env files are sensitive BY NATURE — they exist to hold runtime
+            # credentials/config. Flag them even when no pattern matches.
+            sensitive_meta = {
+                "is_sensitive": True,
+                "worst_severity": "high",
+                "finding_count": 1,
+                "findings": [{
+                    "category": "environment_file", "severity": "high", "line": 0,
+                    "description": ("Environment file — stores runtime configuration and "
+                                    "credentials by design. Never commit, log, or expose it."),
+                }],
+            }
+        else:
+            return  # clean file — no node added, keeps graph uncluttered
 
     file_id = _safe_id(rel.replace("/", "_").replace(".", "_"))
     # Don't overwrite a node already created by the code scanner
@@ -432,4 +470,55 @@ def scan_directory(root: Path, exclusions: dict | None = None) -> ScanResult:
             seen.add(n.id)
             unique_nodes.append(n)
     result.nodes = unique_nodes
+
+    _drop_local_imports(result)
+    _resolve_calls(result)
     return result
+
+
+def _drop_local_imports(result: ScanResult) -> None:
+    """Remove 'import' nodes that are actually the project's own packages/modules
+    (e.g. `from app.services import …` must not list `app` as a third-party lib)."""
+    local_names: set[str] = set()
+    for n in result.nodes:
+        if n.kind == "file" and n.file:
+            parts = n.file.split("/")
+            local_names.add(parts[0].lower())                      # top-level package/dir
+            local_names.add(parts[-1].rsplit(".", 1)[0].lower())   # module stem
+
+    doomed = {n.id for n in result.nodes
+              if n.kind == "import" and n.label.lower() in local_names}
+    if not doomed:
+        return
+    result.nodes = [n for n in result.nodes if n.id not in doomed]
+    result.edges = [e for e in result.edges
+                    if e.source not in doomed and e.target not in doomed]
+
+
+def _resolve_calls(result: ScanResult) -> None:
+    """Turn raw invoked names into 'calls' edges by matching them against the
+    scanned entities (functions, methods, classes) and imported libraries.
+
+    Name-based resolution: `fetch` → node labelled `fetch()`; `get_user` →
+    `UserService.get_user()`; `UserService` → the class node (constructor);
+    `requests` → the requests import node."""
+    by_name: dict[str, list[str]] = {}
+    for n in result.nodes:
+        if n.kind in ("function", "method"):
+            bare = n.label.rstrip("()").split(".")[-1]
+            by_name.setdefault(bare, []).append(n.id)
+        elif n.kind == "class":
+            by_name.setdefault(n.label, []).append(n.id)
+        elif n.kind == "import":
+            by_name.setdefault(n.label, []).append(n.id)
+
+    existing = {(e.source, e.target, e.relation) for e in result.edges}
+    for n in result.nodes:
+        for name in getattr(n, "raw_calls", []) or []:
+            for target_id in by_name.get(name, []):
+                if target_id == n.id:
+                    continue
+                key = (n.id, target_id, "calls")
+                if key not in existing:
+                    existing.add(key)
+                    result.edges.append(CodeEdge(n.id, target_id, "calls"))

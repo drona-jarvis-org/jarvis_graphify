@@ -1,6 +1,7 @@
-"""Output renderers — graph.html, graph.json, graph_understanding.md."""
+"""Output renderers — graph.html, graph.json, graph_understanding.md, feedback.md."""
 from __future__ import annotations
 import json
+import re
 from pathlib import Path
 from collections import defaultdict
 
@@ -14,657 +15,540 @@ def write_graph_json(graph: dict, out_dir: Path) -> Path:
 
 
 # ── HTML ───────────────────────────────────────────────────────────────────
+# Template uses __TOKEN__ placeholders (str.replace) so CSS/JS braces stay plain.
 
-_HTML = """\
-<!DOCTYPE html>
+_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<title>Jarvis Graphify — {title}</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Jarvis Graphify — __TITLE__</title>
 <style>
-* {{ box-sizing: border-box; margin: 0; padding: 0; }}
-body {{ background: #0b0b15; color: #e0e0e0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; display: flex; height: 100vh; overflow: hidden; }}
-#graph {{ flex: 1; min-width: 0; }}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --bg: #0b0e17; --panel: #121627; --panel2: #181d33; --line: #262c49;
+  --text: #dde3f0; --dim: #8a92ad; --faint: #565e7d;
+  --blue: #5B8DEF; --gold: #FFD700; --red: #FF5252; --green: #59A14F;
+}
+html, body { height: 100%; }
+body {
+  background: var(--bg); color: var(--text);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif;
+  display: flex; flex-direction: column; overflow: hidden;
+}
 
-/* ══ Sidebar shell ══ */
-#sidebar {{
-  width: 360px; flex-shrink: 0;
-  background: #13131f; border-left: 1px solid #252540;
-  display: flex; flex-direction: column;
-  height: 100vh; overflow: hidden;
-}}
+/* ══ Top bar ══ */
+#topbar {
+  display: flex; align-items: center; gap: 14px; padding: 8px 14px;
+  background: var(--panel); border-bottom: 1px solid var(--line); flex-shrink: 0;
+}
+#topbar .logo { font-weight: 700; font-size: 14px; letter-spacing: .02em; }
+#topbar .logo span { color: var(--blue); }
+#topbar .proj { font-size: 12px; color: var(--dim); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#topbar .spacer { flex: 1; }
+#topbar .stats { font-size: 11px; color: var(--faint); white-space: nowrap; }
+.tbtn {
+  background: var(--panel2); color: var(--dim); border: 1px solid var(--line);
+  border-radius: 6px; padding: 4px 10px; font-size: 11px; cursor: pointer; user-select: none;
+  transition: all .15s; white-space: nowrap;
+}
+.tbtn:hover { color: var(--text); border-color: var(--blue); }
+.tbtn.on { color: var(--blue); border-color: var(--blue); background: #16203a; }
 
-/* ── Search ── */
-#search-wrap {{ padding: 10px 12px; border-bottom: 1px solid #252540; flex-shrink: 0; position: relative; z-index: 10; }}
-#search {{ width: 100%; background: #0b0b15; border: 1px solid #333355; color: #e0e0e0; padding: 7px 10px; border-radius: 6px; font-size: 13px; outline: none; }}
-#search:focus {{ border-color: #4E79A7; }}
-#search-results {{ position: absolute; left: 12px; right: 12px; top: 44px; max-height: 200px; overflow-y: auto; background: #1a1a2e; border: 1px solid #333355; border-radius: 6px; display: none; z-index: 100; box-shadow: 0 8px 24px #00000088; }}
-.search-item {{ padding: 6px 10px; cursor: pointer; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid #252540; }}
-.search-item:last-child {{ border-bottom: none; }}
-.search-item:hover {{ background: #252545; }}
+/* ══ Main split ══ */
+#main { flex: 1; display: flex; min-height: 0; }
+#graph-wrap { flex: 1; position: relative; min-width: 0; }
+#graph { position: absolute; inset: 0; }
+#graph-hint { position: absolute; left: 12px; bottom: 10px; font-size: 10px; color: var(--faint); pointer-events: none; }
 
-/* ── Collapsible panel ── */
-.cpanel {{ border-bottom: 1px solid #252540; flex-shrink: 0; }}
-.cpanel-header {{
-  display: flex; align-items: center; justify-content: space-between;
-  padding: 7px 12px; cursor: pointer; user-select: none;
-  transition: background 0.15s;
-}}
-.cpanel-header:hover {{ background: #1a1a2e; }}
-.cpanel-title {{ display: flex; align-items: center; gap: 7px; }}
-.cpanel-title h3 {{ font-size: 11px; color: #888; text-transform: uppercase; letter-spacing: 0.07em; }}
-.cpanel-count {{ font-size: 10px; color: #777; background: #252540; padding: 1px 7px; border-radius: 8px; }}
-.cpanel-count.warn {{ background: #2a0000; color: #cc5555; border: 1px solid #552222; }}
-.cpanel-toggle {{ color: #444; font-size: 11px; transition: transform 0.2s; }}
-.cpanel-toggle.open {{ transform: rotate(180deg); }}
-.cpanel-body {{ overflow-y: auto; padding: 4px 12px 8px; max-height: 120px; }}
-.cpanel-body.collapsed {{ display: none; }}
+/* ══ Sidebar ══ */
+#sidebar {
+  width: 400px; flex-shrink: 0; background: var(--panel);
+  border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0;
+}
+#search-wrap { padding: 10px 12px; border-bottom: 1px solid var(--line); position: relative; flex-shrink: 0; }
+#search {
+  width: 100%; background: var(--bg); border: 1px solid var(--line); color: var(--text);
+  padding: 8px 12px; border-radius: 8px; font-size: 13px; outline: none;
+}
+#search:focus { border-color: var(--blue); }
+#search-results {
+  position: absolute; left: 12px; right: 12px; top: 46px; max-height: 240px; overflow-y: auto;
+  background: var(--panel2); border: 1px solid var(--line); border-radius: 8px;
+  display: none; z-index: 100; box-shadow: 0 10px 30px #00000090;
+}
+.search-item { padding: 7px 11px; cursor: pointer; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; border-bottom: 1px solid var(--line); }
+.search-item:last-child { border-bottom: none; }
+.search-item:hover { background: #20274a; }
 
-/* ── Entry point chips ── */
-.ep-chip {{
-  display: inline-flex; align-items: center; gap: 4px;
-  background: #2a2200; border: 1px solid #FFD700; color: #FFD700;
-  padding: 3px 8px; border-radius: 10px; font-size: 11px;
-  margin: 2px 3px 2px 0; cursor: pointer; white-space: nowrap;
-}}
-.ep-chip:hover {{ background: #3a3000; }}
-.ep-chip.active {{ background: #4a4000; box-shadow: 0 0 0 1px #FFD700; }}
-.ep-type {{ font-size: 9px; color: #aa9900; text-transform: uppercase; }}
+/* chips row */
+#chips { display: flex; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); flex-shrink: 0; flex-wrap: wrap; }
+.chip-btn {
+  display: inline-flex; align-items: center; gap: 5px; font-size: 11px; cursor: pointer;
+  border-radius: 20px; padding: 3px 10px; border: 1px solid var(--line); color: var(--dim);
+  background: var(--panel2); user-select: none;
+}
+.chip-btn b { font-size: 11px; }
+.chip-btn.entry.on, .chip-btn.entry:hover { color: var(--gold); border-color: var(--gold); }
+.chip-btn.exit.on, .chip-btn.exit:hover { color: var(--green); border-color: var(--green); }
+.chip-btn.sens.on, .chip-btn.sens:hover { color: var(--red); border-color: var(--red); }
+#chip-list { display: none; padding: 4px 12px 10px; border-bottom: 1px solid var(--line); max-height: 140px; overflow-y: auto; flex-shrink: 0; }
+.mini-chip {
+  display: inline-flex; align-items: center; gap: 4px; margin: 2px 4px 2px 0;
+  font-size: 11px; padding: 3px 9px; border-radius: 10px; cursor: pointer; white-space: nowrap;
+  border: 1px solid var(--line); color: var(--dim); background: var(--bg);
+}
+.mini-chip:hover { color: var(--text); border-color: var(--blue); }
 
-/* ── Sensitive chips ── */
-.sensitive-chip {{
-  display: inline-flex; align-items: center; gap: 4px;
-  background: #2a0000; border: 1px solid #FF2222; color: #FF6666;
-  padding: 3px 8px; border-radius: 10px; font-size: 11px;
-  margin: 2px 3px 2px 0; cursor: pointer; white-space: nowrap;
-}}
-.sensitive-chip:hover {{ background: #3a0000; }}
+/* tabs */
+#tabs { display: flex; border-bottom: 1px solid var(--line); flex-shrink: 0; }
+.tab {
+  flex: 1; padding: 9px 0; font-size: 11px; text-align: center; color: var(--faint);
+  cursor: pointer; border-bottom: 2px solid transparent; text-transform: uppercase;
+  letter-spacing: .07em; user-select: none;
+}
+.tab:hover { color: var(--dim); }
+.tab.active { color: var(--text); border-bottom-color: var(--blue); }
+#main-scroll { flex: 1; overflow-y: auto; min-height: 0; }
+.tab-pane { display: none; padding: 12px; }
+.tab-pane.active { display: block; }
 
-/* ══ Tabs ══ */
-#tabs {{ display: flex; border-bottom: 1px solid #252540; flex-shrink: 0; }}
-.tab {{
-  flex: 1; padding: 8px 0; font-size: 11px; text-align: center;
-  color: #555; cursor: pointer; border-bottom: 2px solid transparent;
-  text-transform: uppercase; letter-spacing: 0.06em; transition: color 0.15s;
-  user-select: none;
-}}
-.tab:hover {{ color: #aaa; }}
-.tab.active {{ color: #e0e0e0; border-bottom-color: #4E79A7; }}
+/* details */
+.kind-row { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }
+.kind-badge { padding: 2px 9px; border-radius: 10px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.pt-badge { font-size: 10px; padding: 2px 8px; border-radius: 10px; font-weight: 700; }
+.pt-entry { background: #2a2200; color: var(--gold); border: 1px solid var(--gold); }
+.pt-exit  { background: #12240f; color: var(--green); border: 1px solid var(--green); }
+.meta-row { font-size: 12px; color: var(--dim); margin-bottom: 5px; line-height: 1.4; word-break: break-all; }
+.meta-row b { color: var(--text); font-weight: 600; }
+.section { margin-bottom: 10px; }
+.section-label { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: .08em; margin-bottom: 3px; }
+.section-body { font-size: 12.5px; line-height: 1.65; color: #c9d0e4; background: var(--bg); border-left: 3px solid #333; padding: 7px 10px; border-radius: 0 6px 6px 0; white-space: pre-wrap; }
+.s-what   .section-label { color: #5B8DEF; } .s-what   .section-body { border-color: #5B8DEF; }
+.s-why    .section-label { color: #59A14F; } .s-why    .section-body { border-color: #59A14F; }
+.s-impact .section-label { color: #F28E2B; } .s-impact .section-body { border-color: #F28E2B; }
+.s-extend .section-label { color: #76B7B2; } .s-extend .section-body { border-color: #76B7B2; }
+.s-decay  .section-label { color: #EDC948; } .s-decay  .section-body { border-color: #EDC948; }
+.s-vulnerabilities .section-label { color: #E15759; } .s-vulnerabilities .section-body { border-color: #E15759; }
+.s-plain .section-body { border-color: #333; }
+.no-summary { color: var(--faint); font-style: italic; font-size: 12px; margin: 8px 0; }
+.sensitive-block { background: #1c0808; border: 1px solid #582222; border-radius: 8px; padding: 8px 11px; margin-bottom: 10px; }
+.sensitive-title { font-size: 11px; font-weight: 700; text-transform: uppercase; margin-bottom: 6px; color: var(--red); }
+.finding-row { display: flex; justify-content: space-between; font-size: 11px; padding: 3px 0; border-bottom: 1px solid #2a0f0f; gap: 8px; }
+.finding-row:last-child { border-bottom: none; }
+.finding-cat { color: #d99; }
+.finding-line { color: #744; font-size: 10px; flex-shrink: 0; }
 
-/* ══ Main scroll area ══ */
-#main-scroll {{ flex: 1; overflow-y: auto; min-height: 0; }}
+/* connections */
+.conn-title { font-size: 10px; color: var(--faint); text-transform: uppercase; letter-spacing: .07em; margin: 14px 0 6px; display: flex; align-items: center; gap: 6px; }
+.conn-title::after { content: ''; flex: 1; height: 1px; background: var(--line); }
+.conn-item {
+  border: 1px solid var(--line); background: var(--bg); border-radius: 7px;
+  padding: 6px 9px; margin-bottom: 5px; cursor: pointer; transition: border-color .12s;
+}
+.conn-item:hover { border-color: var(--blue); }
+.conn-head { display: flex; align-items: center; gap: 6px; }
+.conn-arrow { color: var(--faint); font-size: 11px; flex-shrink: 0; }
+.conn-label { flex: 1; font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.conn-rel { font-size: 9px; text-transform: uppercase; padding: 1px 6px; border-radius: 8px; flex-shrink: 0; letter-spacing: .05em; }
+.conn-reason { font-size: 11px; color: var(--dim); margin-top: 3px; line-height: 1.45; }
 
-/* ── Tab panes ── */
-.tab-pane {{ display: none; padding: 12px; }}
-.tab-pane.active {{ display: block; }}
+/* flow */
+#flow-context { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 10px; font-size: 11px; color: var(--dim); display: none; align-items: center; gap: 8px; flex-wrap: wrap; }
+.flow-hint { color: var(--faint); font-size: 12px; font-style: italic; text-align: center; padding: 22px 8px; line-height: 1.6; }
+.flow-step { display: flex; align-items: flex-start; gap: 8px; padding: 6px 8px; border-radius: 7px; cursor: pointer; border: 1px solid transparent; }
+.flow-step:hover { background: var(--panel2); border-color: var(--line); }
+.flow-step.flow-active { background: #16203a; border-color: var(--blue); }
+.flow-connector { width: 1px; height: 8px; background: var(--line); margin-left: 19px; }
+.flow-num { width: 22px; height: 22px; border-radius: 50%; background: var(--panel2); border: 1px solid var(--line); font-size: 10px; color: var(--dim); display: flex; align-items: center; justify-content: center; flex-shrink: 0; font-weight: 600; }
+.flow-step.f-entry .flow-num { background: #2a2200; border-color: var(--gold); color: var(--gold); }
+.flow-step.f-exit  .flow-num { background: #12240f; border-color: var(--green); color: var(--green); }
+.flow-label { font-size: 12px; color: var(--text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.flow-meta { display: flex; gap: 6px; margin-top: 2px; align-items: center; flex-wrap: wrap; }
+.flow-kind { font-size: 10px; text-transform: uppercase; }
+.flow-file { font-size: 9px; color: var(--faint); }
+.flow-badge { font-size: 9px; padding: 1px 6px; border-radius: 8px; font-weight: 700; text-transform: uppercase; }
+.flow-more { color: var(--faint); font-size: 11px; font-style: italic; text-align: center; padding: 8px 0; }
+.flow-ep-btn { display: inline-flex; gap: 4px; background: #1e1e00; border: 1px solid #555500; color: #aa9900; padding: 3px 9px; border-radius: 9px; font-size: 11px; cursor: pointer; margin: 2px 4px 2px 0; }
+.flow-ep-btn:hover { border-color: var(--gold); color: var(--gold); }
 
-/* ── Node details ── */
-.kind-row {{ display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; }}
-.kind-badge {{ padding: 2px 9px; border-radius: 10px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; }}
-.ep-star {{ color: #FFD700; font-size: 13px; }}
-.meta-row {{ font-size: 12px; color: #888; margin-bottom: 5px; line-height: 1.4; word-break: break-all; }}
-.meta-row b {{ color: #bbb; }}
-.section {{ margin-bottom: 9px; }}
-.section-label {{ font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; margin-bottom: 3px; }}
-.section-body {{ font-size: 12px; line-height: 1.65; color: #ccc; background: #0f0f1e; border-left: 3px solid #333; padding: 6px 9px; border-radius: 0 4px 4px 0; white-space: pre-wrap; }}
-.section-what   .section-label {{ color: #4E79A7; }} .section-what   .section-body {{ border-color: #4E79A7; }}
-.section-why    .section-label {{ color: #59A14F; }} .section-why    .section-body {{ border-color: #59A14F; }}
-.section-impact .section-label {{ color: #F28E2B; }} .section-impact .section-body {{ border-color: #F28E2B; }}
-.section-extend .section-label {{ color: #76B7B2; }} .section-extend .section-body {{ border-color: #76B7B2; }}
-.section-decay  .section-label {{ color: #EDC948; }} .section-decay  .section-body {{ border-color: #EDC948; }}
-.section-vuln   .section-label {{ color: #E15759; }} .section-vuln   .section-body {{ border-color: #E15759; }}
-.section-plain  .section-body  {{ border-color: #333; }}
-.no-summary {{ color: #555; font-style: italic; font-size: 12px; margin-top: 6px; }}
-.enrich-err {{ color: #774444; font-size: 11px; margin-top: 6px; font-style: italic; background: #1a0a0a; border-left: 3px solid #553333; padding: 5px 8px; border-radius: 0 4px 4px 0; }}
-.sensitive-block {{ background: #1a0000; border: 1px solid #552222; border-radius: 5px; padding: 8px 10px; margin-bottom: 10px; }}
-.sensitive-block-title {{ font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; margin-bottom: 6px; color: #FF4444; }}
-.finding-row {{ display: flex; justify-content: space-between; align-items: center; font-size: 11px; padding: 3px 0; border-bottom: 1px solid #2a0a0a; }}
-.finding-row:last-child {{ border-bottom: none; }}
-.finding-cat {{ color: #cc8888; }}
-.finding-line {{ color: #554444; font-size: 10px; }}
+/* tree */
+#tree-pane { font-size: 12.5px; }
+.tree ul { list-style: none; padding-left: 16px; }
+.tree > ul { padding-left: 2px; }
+.tree li { margin: 1px 0; }
+.tree-row { display: flex; align-items: center; gap: 6px; padding: 3px 6px; border-radius: 6px; cursor: pointer; }
+.tree-row:hover { background: var(--panel2); }
+.tree-row.dim-lbl { color: var(--dim); }
+.tree-caret { width: 12px; font-size: 9px; color: var(--faint); flex-shrink: 0; transition: transform .12s; }
+.tree-caret.open { transform: rotate(90deg); }
+.tree-icon { flex-shrink: 0; font-size: 12px; }
+.tree-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.tree-count { font-size: 10px; color: var(--faint); flex-shrink: 0; }
+.tree-kids { display: none; }
+.tree-kids.open { display: block; }
 
-/* ── Next-nodes (bottom of details tab) ── */
-.next-section-title {{ font-size: 10px; color: #555; text-transform: uppercase; letter-spacing: 0.07em; margin: 12px 0 6px; display: flex; align-items: center; gap: 6px; }}
-.next-section-title::before {{ content: ''; flex: 1; height: 1px; background: #252540; }}
-.next-chip {{
-  display: flex; align-items: center; gap: 6px;
-  padding: 5px 8px; border-radius: 5px; cursor: pointer;
-  border: 1px solid #252540; background: #0f0f1e; font-size: 12px; margin-bottom: 3px;
-}}
-.next-chip:hover {{ background: #1a1a30; border-color: #3a3a60; }}
-.next-chip-arrow {{ color: #333; font-size: 11px; flex-shrink: 0; }}
-.next-chip-label {{ flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #ddd; }}
-.next-chip-kind {{ font-size: 10px; text-transform: uppercase; padding: 1px 5px; border-radius: 8px; flex-shrink: 0; }}
-.no-next {{ color: #444; font-size: 12px; font-style: italic; }}
-
-/* ══ Flow tab ══ */
-#flow-context {{
-  background: #0f0f1e; border: 1px solid #252540; border-radius: 6px;
-  padding: 8px 10px; margin-bottom: 10px; font-size: 11px; color: #777;
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-}}
-#flow-context .fc-label {{ color: #555; text-transform: uppercase; letter-spacing: 0.06em; font-size: 10px; }}
-#flow-context .fc-name {{ color: #FFD700; font-size: 11px; }}
-.flow-hint {{ color: #555; font-size: 12px; font-style: italic; text-align: center; padding: 20px 0; }}
-
-/* Flow steps */
-.flow-path {{ display: flex; flex-direction: column; }}
-.flow-step {{
-  display: flex; align-items: flex-start; gap: 8px;
-  padding: 6px 8px; border-radius: 5px; cursor: pointer;
-  border: 1px solid transparent; transition: background 0.12s; position: relative;
-}}
-.flow-step:hover {{ background: #1a1a2e; border-color: #252545; }}
-.flow-step.flow-active {{ background: #1a2030; border-color: #4E79A7; }}
-.flow-step.flow-exit {{ border-left: 2px solid #59A14F; }}
-
-/* connector line between steps */
-.flow-connector {{ width: 1px; height: 8px; background: #252540; margin: 0 0 0 19px; flex-shrink: 0; }}
-
-.flow-num {{
-  width: 22px; height: 22px; border-radius: 50%;
-  background: #1e1e35; border: 1px solid #333355;
-  font-size: 10px; color: #666; display: flex; align-items: center; justify-content: center;
-  flex-shrink: 0; font-weight: 600;
-}}
-.flow-step.flow-active .flow-num {{ background: #1e304a; border-color: #4E79A7; color: #4E79A7; }}
-.flow-step.flow-exit .flow-num {{ background: #0f1e0f; border-color: #59A14F; color: #59A14F; }}
-.flow-step:first-child .flow-num {{ background: #2a2200; border-color: #FFD700; color: #FFD700; }}
-
-.flow-body {{ flex: 1; min-width: 0; }}
-.flow-label {{ font-size: 12px; color: #ddd; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 1.3; }}
-.flow-meta {{ display: flex; align-items: center; gap: 5px; margin-top: 2px; flex-wrap: wrap; }}
-.flow-kind {{ font-size: 10px; text-transform: uppercase; color: #666; }}
-.flow-badge {{
-  font-size: 9px; padding: 1px 5px; border-radius: 8px;
-  text-transform: uppercase; letter-spacing: 0.05em; font-weight: 700;
-}}
-.badge-entry {{ background: #2a2200; color: #FFD700; border: 1px solid #FFD700; }}
-.badge-exit  {{ background: #0f2a0f; color: #59A14F; border: 1px solid #59A14F; }}
-.flow-more {{ color: #444; font-size: 11px; font-style: italic; text-align: center; padding: 8px 0; }}
-
-.flow-entry-select {{
-  display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px;
-}}
-.flow-ep-btn {{
-  display: inline-flex; align-items: center; gap: 4px;
-  background: #1e1e00; border: 1px solid #555500; color: #aa9900;
-  padding: 3px 8px; border-radius: 8px; font-size: 11px; cursor: pointer;
-}}
-.flow-ep-btn:hover {{ background: #2a2a00; border-color: #FFD700; color: #FFD700; }}
-
-/* ── Stats + Legend (fixed bottom) ── */
-#bottom-bar {{ flex-shrink: 0; border-top: 1px solid #252540; }}
-#legend-wrap {{ padding: 8px 12px; border-bottom: 1px solid #252540; }}
-#legend-toggle {{ font-size: 10px; color: #555; cursor: pointer; text-transform: uppercase; letter-spacing: 0.06em; display: flex; align-items: center; justify-content: space-between; }}
-#legend-toggle:hover {{ color: #888; }}
-#legend-body {{ display: none; margin-top: 6px; }}
-.legend-row {{ display: flex; align-items: center; gap: 7px; padding: 2px 0; font-size: 11px; color: #888; }}
-.legend-dot {{ width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }}
-.legend-diamond {{ width: 9px; height: 9px; transform: rotate(45deg); flex-shrink: 0; }}
-#stats {{ padding: 5px 12px; font-size: 10px; color: #3a3a5a; }}
+/* legend */
+#legend { border-top: 1px solid var(--line); padding: 8px 12px; flex-shrink: 0; display: none; }
+.legend-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 3px 12px; }
+.legend-row { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--dim); }
+.legend-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
+.legend-sq { width: 9px; height: 9px; flex-shrink: 0; }
+.legend-di { width: 9px; height: 9px; transform: rotate(45deg); flex-shrink: 0; }
 </style>
 </head>
 <body>
-<div id="graph"></div>
-<div id="sidebar">
 
-  <!-- Search -->
-  <div id="search-wrap">
-    <input id="search" type="text" placeholder="Search nodes…" autocomplete="off">
-    <div id="search-results"></div>
+<div id="topbar">
+  <div class="logo">🗺 jarvis-<span>graphify</span></div>
+  <div class="proj">__TITLE__</div>
+  <div class="spacer"></div>
+  <div class="stats" id="stats"></div>
+  <div class="tbtn" onclick="fitView()" title="Fit graph to screen">⛶ Fit</div>
+  <div class="tbtn" onclick="zoomBy(1.25)" title="Zoom in">＋</div>
+  <div class="tbtn" onclick="zoomBy(0.8)" title="Zoom out">－</div>
+  <div class="tbtn on" id="physics-btn" onclick="togglePhysics()" title="Toggle force layout">物 Physics</div>
+  <div class="tbtn" id="legend-btn" onclick="toggleLegend()">Legend</div>
+</div>
+
+<div id="main">
+  <div id="graph-wrap">
+    <div id="graph"></div>
+    <div id="graph-hint">scroll = zoom · drag = pan · arrow keys = move · click node = inspect</div>
   </div>
 
-  <!-- Entry Points (collapsible) -->
-  <div class="cpanel" id="ep-panel">
-    <div class="cpanel-header" onclick="togglePanel('ep')">
-      <div class="cpanel-title">
-        <h3>⭐ Entry Points</h3>
-        <span class="cpanel-count" id="ep-count">0</span>
-      </div>
-      <span class="cpanel-toggle" id="ep-toggle">▼</span>
-    </div>
-    <div class="cpanel-body collapsed" id="ep-body">
-      <div id="ep-chips"></div>
-    </div>
-  </div>
-
-  <!-- Sensitive Files (collapsible) -->
-  <div class="cpanel" id="sensitive-panel">
-    <div class="cpanel-header" onclick="togglePanel('sensitive')">
-      <div class="cpanel-title">
-        <h3>🔴 Sensitive Files</h3>
-        <span class="cpanel-count" id="sensitive-count">0</span>
-      </div>
-      <span class="cpanel-toggle" id="sensitive-toggle">▼</span>
-    </div>
-    <div class="cpanel-body collapsed" id="sensitive-body">
-      <div id="sensitive-chips"></div>
-    </div>
-  </div>
-
-  <!-- Tabs -->
-  <div id="tabs">
-    <div class="tab active" onclick="switchTab('details')" id="tab-details">Details</div>
-    <div class="tab" onclick="switchTab('flow')" id="tab-flow">⚡ Flow</div>
-  </div>
-
-  <!-- Scrollable main area -->
-  <div id="main-scroll">
-
-    <!-- Details tab -->
-    <div class="tab-pane active" id="pane-details">
-      <div id="info-content">
-        <div class="no-summary">Click any node or ⭐ entry point to see its working summary</div>
-      </div>
-      <div id="next-nodes-wrap" style="display:none">
-        <div class="next-section-title">Calls / Connects to</div>
-        <div id="next-nodes-list"></div>
-      </div>
+  <div id="sidebar">
+    <div id="search-wrap">
+      <input id="search" type="text" placeholder="Search files, classes, functions…" autocomplete="off">
+      <div id="search-results"></div>
     </div>
 
-    <!-- Flow tab -->
-    <div class="tab-pane" id="pane-flow">
-      <div id="flow-context" style="display:none"></div>
-      <div id="flow-content">
-        <div class="flow-hint">
-          Click an ⭐ entry point above to see the full execution flow from entry to exit
+    <div id="chips">
+      <span class="chip-btn entry" id="btn-entry" onclick="showChipList('entry')">⭐ Entry <b id="n-entry">0</b></span>
+      <span class="chip-btn exit"  id="btn-exit"  onclick="showChipList('exit')">🏁 Exit <b id="n-exit">0</b></span>
+      <span class="chip-btn sens"  id="btn-sens"  onclick="showChipList('sens')">🔴 Sensitive <b id="n-sens">0</b></span>
+    </div>
+    <div id="chip-list"></div>
+
+    <div id="tabs">
+      <div class="tab active" id="tab-details" onclick="switchTab('details')">Details</div>
+      <div class="tab" id="tab-flow" onclick="switchTab('flow')">⚡ Flow</div>
+      <div class="tab" id="tab-tree" onclick="switchTab('tree')">🗂 Structure</div>
+    </div>
+
+    <div id="main-scroll">
+      <div class="tab-pane active" id="pane-details">
+        <div id="info-content"><div class="no-summary">Click any node — or browse the 🗂 Structure tab — to inspect it.</div></div>
+        <div id="conn-in-wrap" style="display:none">
+          <div class="conn-title">⬅ Called / referenced by</div>
+          <div id="conn-in"></div>
+        </div>
+        <div id="conn-out-wrap" style="display:none">
+          <div class="conn-title">➡ Calls / uses</div>
+          <div id="conn-out"></div>
         </div>
       </div>
+      <div class="tab-pane" id="pane-flow">
+        <div id="flow-context"></div>
+        <div id="flow-content">
+          <div class="flow-hint">Pick an ⭐ entry point (chips above) to walk the execution flow from entry to 🏁 exit.</div>
+        </div>
+      </div>
+      <div class="tab-pane" id="pane-tree">
+        <div id="tree-pane" class="tree"></div>
+      </div>
     </div>
 
-  </div>
-
-  <!-- Stats + legend fixed at bottom -->
-  <div id="bottom-bar">
-    <div id="legend-wrap">
-      <div id="legend-toggle" onclick="toggleLegend()">
-        <span>Legend</span><span id="legend-arrow">▲</span>
-      </div>
-      <div id="legend-body">
-        <div class="legend-row"><span style="font-size:12px;line-height:1">⭐</span> Entry point</div>
-        <div class="legend-row"><div class="legend-dot" style="background:#4E79A7"></div> File</div>
+    <div id="legend">
+      <div class="legend-grid">
+        <div class="legend-row"><span>⭐</span> Entry point</div>
+        <div class="legend-row"><span>🏁</span> Exit point</div>
+        <div class="legend-row"><div class="legend-sq" style="background:#B07AA1"></div> Project / package</div>
+        <div class="legend-row"><div class="legend-sq" style="background:#4E79A7"></div> File</div>
         <div class="legend-row"><div class="legend-dot" style="background:#F28E2B"></div> Class</div>
         <div class="legend-row"><div class="legend-dot" style="background:#59A14F"></div> Function</div>
         <div class="legend-row"><div class="legend-dot" style="background:#76B7B2"></div> Method</div>
-        <div class="legend-row"><div class="legend-diamond" style="background:#E15759"></div> Library/Import</div>
+        <div class="legend-row"><div class="legend-di" style="background:#E15759"></div> Library</div>
         <div class="legend-row"><div class="legend-dot" style="background:#FF2222"></div> Sensitive file</div>
-        <div class="legend-row"><div class="legend-dot" style="background:#59A14F;border:1px solid #59A14F"></div> Exit node (no outgoing calls)</div>
+        <div class="legend-row"><span style="color:#59A14F">━</span> calls · <span style="color:#555577">━</span> contains</div>
       </div>
     </div>
-    <div id="stats"></div>
   </div>
-
 </div>
 
 <script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
 <script>
-const RAW = {graph_json};
-const nodeMap = {{}};
-RAW.nodes.forEach(n => {{ nodeMap[n.id] = n; }});
-
-// Traversal paths per entry point (BFS)
-const TRAVERSALS = RAW.traversals || {{}};
-
-// Outgoing adjacency
-const outAdj = {{}};
-RAW.edges.forEach(e => {{
-  if (!outAdj[e.from]) outAdj[e.from] = [];
-  outAdj[e.from].push({{ id: e.to, relation: e.relation }});
-}});
-
-const kindColors = {{
-  file: '#4E79A7', class: '#F28E2B', function: '#59A14F',
-  method: '#76B7B2', import: '#E15759'
-}};
-
+const RAW = __GRAPH_JSON__;
+const nodeMap = {};
+RAW.nodes.forEach(n => { nodeMap[n.id] = n; });
+const TRAVERSALS = RAW.traversals || {};
 const ENTRY_SET = new Set(RAW.entry_points || []);
+const EXIT_SET  = new Set(RAW.exit_points || []);
+const kindColors = { project:'#B07AA1', package:'#9C755F', file:'#4E79A7', class:'#F28E2B', function:'#59A14F', method:'#76B7B2', import:'#E15759' };
+const esc = s => (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 
-// ── vis-network ──
-const visNodes = new vis.DataSet(RAW.nodes.map(n => ({{
+// ── network ──
+const visNodes = new vis.DataSet(RAW.nodes.map(n => ({
   id: n.id,
-  label: n.is_entry_point ? '⭐ ' + n.label : n.label,
+  label: (n.is_entry_point ? '⭐ ' : '') + (n.is_exit_point ? '🏁 ' : '') + n.label,
   color: n.color, shape: n.shape, size: n.size || 14,
-  font: {{ color: '#e0e0e0', size: n.is_entry_point ? 13 : 11 }},
-  borderWidth: n.is_entry_point ? 2 : 1,
-}})));
-const visEdges = new vis.DataSet(RAW.edges);
-const network = new vis.Network(
-  document.getElementById('graph'),
-  {{ nodes: visNodes, edges: visEdges }},
-  {{
-    physics: {{ stabilization: {{ iterations: 200 }}, barnesHut: {{ gravitationalConstant: -9000, springLength: 130 }} }},
-    interaction: {{ tooltipDelay: 80, hideEdgesOnDrag: true }},
-    edges: {{ smooth: {{ type: 'continuous', roundness: 0.25 }} }},
-  }}
-);
+  font: { color: '#dde3f0', size: n.is_entry_point ? 13 : 11, face: 'sans-serif' },
+  borderWidth: n.is_entry_point || n.is_exit_point ? 2 : 1,
+})));
+const visEdges = new vis.DataSet(RAW.edges.map((e, i) => ({ ...e, id: 'e' + i,
+  dashes: e.relation === 'contains' ? [2, 4] : false, width: e.relation === 'calls' ? 2 : 1 })));
+const network = new vis.Network(document.getElementById('graph'),
+  { nodes: visNodes, edges: visEdges },
+  {
+    physics: { stabilization: { iterations: 250 },
+               barnesHut: { gravitationalConstant: -12000, springLength: 140, avoidOverlap: 0.3 } },
+    interaction: { tooltipDelay: 120, hideEdgesOnDrag: true, hover: true,
+                   navigationButtons: false, keyboard: { enabled: true, bindToWindow: false },
+                   zoomSpeed: 0.7 },
+    edges: { smooth: { type: 'continuous', roundness: 0.25 } },
+  });
+let physicsOn = true;
+network.once('stabilizationIterationsDone', () => { setPhysics(false); network.fit({animation:{duration:400}}); });
+function setPhysics(on) {
+  physicsOn = on;
+  network.setOptions({ physics: { enabled: on } });
+  document.getElementById('physics-btn').classList.toggle('on', on);
+}
+function togglePhysics() { setPhysics(!physicsOn); }
+function fitView() { network.fit({ animation: { duration: 400 } }); }
+function zoomBy(f) { network.moveTo({ scale: network.getScale() * f, animation: { duration: 180 } }); }
+function toggleLegend() {
+  const l = document.getElementById('legend');
+  const on = l.style.display === 'block';
+  l.style.display = on ? 'none' : 'block';
+  document.getElementById('legend-btn').classList.toggle('on', !on);
+}
 
 document.getElementById('stats').textContent =
-  RAW.nodes.length + ' nodes · ' + RAW.edges.length + ' edges · ' +
-  (RAW.entry_points || []).length + ' entry points · ' +
-  (RAW.sensitive_files || []).length + ' sensitive';
+  RAW.nodes.filter(n=>!['project','package'].includes(n.kind)).length + ' nodes · ' +
+  RAW.edges.length + ' edges · ' + (RAW.entry_points||[]).length + ' entry · ' +
+  (RAW.exit_points||[]).length + ' exit · ' + (RAW.sensitive_files||[]).length + ' sensitive';
 
-// ── Panel toggle ──
-const panelOpen = {{ ep: false, sensitive: false }};
-function togglePanel(name) {{
-  panelOpen[name] = !panelOpen[name];
-  const body = document.getElementById(name + '-body');
-  const tog  = document.getElementById(name + '-toggle');
-  body.classList.toggle('collapsed', !panelOpen[name]);
-  tog.classList.toggle('open', panelOpen[name]);
-}}
+// ── chips (entry / exit / sensitive) ──
+document.getElementById('n-entry').textContent = (RAW.entry_points||[]).length;
+document.getElementById('n-exit').textContent  = (RAW.exit_points||[]).length;
+document.getElementById('n-sens').textContent  = (RAW.sensitive_files||[]).length;
+let openChipList = null;
+function showChipList(which) {
+  const box = document.getElementById('chip-list');
+  ['entry','exit','sens'].forEach(w => document.getElementById('btn-'+w).classList.remove('on'));
+  if (openChipList === which) { openChipList = null; box.style.display = 'none'; return; }
+  openChipList = which;
+  document.getElementById('btn-'+which).classList.add('on');
+  const ids = which === 'entry' ? (RAW.entry_points||[]) : which === 'exit' ? (RAW.exit_points||[]) : (RAW.sensitive_files||[]);
+  const icon = which === 'entry' ? '⭐' : which === 'exit' ? '🏁' : '🔴';
+  box.innerHTML = ids.length ? ids.map(id => {
+    const n = nodeMap[id]; if (!n) return '';
+    return `<span class="mini-chip" onclick="focusNode('${id}', ${which==='entry'})">${icon} ${esc(n.label)}</span>`;
+  }).join('') : '<span style="color:var(--faint);font-size:11px">None detected</span>';
+  box.style.display = 'block';
+}
 
-// Legend
-function toggleLegend() {{
-  const b = document.getElementById('legend-body');
-  const a = document.getElementById('legend-arrow');
-  const open = b.style.display === 'block';
-  b.style.display = open ? 'none' : 'block';
-  a.textContent = open ? '▲' : '▼';
-}}
-
-// ── Tabs ──
-let activeTab = 'details';
-function switchTab(name) {{
-  activeTab = name;
+// ── tabs ──
+function switchTab(name) {
   document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
   document.querySelectorAll('.tab-pane').forEach(p => p.classList.remove('active'));
   document.getElementById('tab-' + name).classList.add('active');
   document.getElementById('pane-' + name).classList.add('active');
-}}
+}
 
-// ── Helpers ──
+// ── summary parsing ──
 const SECTION_KEYS = ['WHAT','WHY','IMPACT','EXTEND','DECAY','VULNERABILITIES'];
-const SECTION_ICONS = {{ WHAT:'📌', WHY:'🎯', IMPACT:'⚡', EXTEND:'🔧', DECAY:'⏳', VULNERABILITIES:'🔴' }};
-
-function parseSummary(text) {{
+const SECTION_ICONS = { WHAT:'📌', WHY:'🎯', IMPACT:'⚡', EXTEND:'🔧', DECAY:'⏳', VULNERABILITIES:'🔴' };
+function parseSummary(text) {
   if (!text) return null;
-  const sections = {{}};
-  let cur = null;
-  for (const line of text.split('\\n')) {{
+  const sections = {}; let cur = null;
+  for (const line of text.split('\n')) {
     const t = line.trim();
-    const m = t.match(/^(WHAT|WHY|IMPACT|EXTEND|DECAY|VULNERABILITIES):\\s*(.*)/i);
-    if (m) {{ cur = m[1].toUpperCase(); sections[cur] = m[2] ? [m[2]] : []; }}
+    const m = t.match(/^(WHAT|WHY|IMPACT|EXTEND|DECAY|VULNERABILITIES):\s*(.*)/i);
+    if (m) { cur = m[1].toUpperCase(); sections[cur] = m[2] ? [m[2]] : []; }
     else if (cur && t) sections[cur].push(t);
-  }}
+  }
   return Object.keys(sections).length ? sections : null;
-}}
+}
 
-function esc(s) {{ return (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }}
-
-function renderSection(key, lines) {{
-  const cls = key === 'VULNERABILITIES' ? 'vuln' : key.toLowerCase();
-  return `<div class="section section-${{cls}}">
-    <div class="section-label">${{SECTION_ICONS[key]||''}} ${{key}}</div>
-    <div class="section-body">${{esc(lines.join(' '))}}</div></div>`;
-}}
-
-function shortLabel(lbl, max) {{
-  return lbl.length > max ? lbl.slice(0, max - 1) + '…' : lbl;
-}}
-
-// ── Current state ──
-let currentNodeId = null;
-let currentEntryId = null;  // entry point in flow context
-
-// ── Details tab renderer ──
-function renderDetails(n) {{
+// ── details ──
+let currentNodeId = null, currentEntryId = null;
+function renderDetails(n) {
   const kc = kindColors[n.kind] || '#888';
   let html = '<div class="kind-row">';
-  html += `<span class="kind-badge" style="background:${{kc}}22;color:${{kc}};border:1px solid ${{kc}}">${{n.kind}}</span>`;
-  if (n.is_entry_point) html += `<span class="ep-star">⭐</span><span style="font-size:11px;color:#aa9900">${{n.entry_point_type||''}}</span>`;
+  html += `<span class="kind-badge" style="background:${kc}22;color:${kc};border:1px solid ${kc}">${n.kind}</span>`;
+  if (n.is_entry_point) html += `<span class="pt-badge pt-entry">⭐ entry · ${esc(n.entry_point_type||'')}</span>`;
+  if (n.is_exit_point)  html += `<span class="pt-badge pt-exit">🏁 exit</span>`;
   html += '</div>';
-  html += `<div class="meta-row"><b>Name:</b> ${{esc(n.label)}}</div>`;
-  if (n.file) html += `<div class="meta-row"><b>File:</b> ${{esc(n.file)}}${{n.line ? '&nbsp;:' + n.line : ''}}</div>`;
+  html += `<div class="meta-row"><b>Name:</b> ${esc(n.label)}</div>`;
+  if (n.file) html += `<div class="meta-row"><b>File:</b> ${esc(n.file)}${n.line ? '&nbsp;:' + n.line : ''}</div>`;
 
-  if (n.is_sensitive && n.sensitive_meta && n.sensitive_meta.findings) {{
-    html += `<div class="sensitive-block"><div class="sensitive-block-title">🔴 SENSITIVE — CREDENTIAL / PII DETECTED</div>`;
-    n.sensitive_meta.findings.forEach(f => {{
-      html += `<div class="finding-row"><span class="finding-cat">${{esc(f.description)}}</span><span class="finding-line">line ${{f.line}}</span></div>`;
-    }});
+  if (n.is_sensitive && n.sensitive_meta && n.sensitive_meta.findings) {
+    html += `<div class="sensitive-block"><div class="sensitive-title">🔴 Sensitive — handle with care</div>`;
+    n.sensitive_meta.findings.forEach(f => {
+      html += `<div class="finding-row"><span class="finding-cat">${esc(f.description)}</span><span class="finding-line">${f.line ? 'line ' + f.line : ''}</span></div>`;
+    });
     html += '</div>';
-  }}
+  }
 
-  if (n.summary) {{
+  if (n.summary) {
     const secs = parseSummary(n.summary);
-    if (secs) {{
-      SECTION_KEYS.forEach(k => {{ if (secs[k] && secs[k].length) html += renderSection(k, secs[k]); }});
-    }} else {{
-      html += `<div class="section section-plain"><div class="section-body">${{esc(n.summary)}}</div></div>`;
-    }}
-  }} else if (n.enrich_error) {{
-    html += `<div class="no-summary">No summary available</div>
-      <div class="enrich-err">⚠ LLM enrichment failed:<br>${{esc(n.enrich_error)}}</div>`;
-  }} else {{
-    html += '<div class="no-summary">No summary — run jarvis-graphify without --no-enrich</div>';
-  }}
-
+    if (secs) {
+      SECTION_KEYS.forEach(k => {
+        if (secs[k] && secs[k].length)
+          html += `<div class="section s-${k.toLowerCase()}"><div class="section-label">${SECTION_ICONS[k]} ${k}</div><div class="section-body">${esc(secs[k].join(' '))}</div></div>`;
+      });
+    } else {
+      html += `<div class="section s-plain"><div class="section-body">${esc(n.summary)}</div></div>`;
+    }
+  } else if (n.kind !== 'project' && n.kind !== 'package') {
+    html += '<div class="no-summary">No summary yet — run an enriched scan or the AI-mode skill.</div>';
+  }
   document.getElementById('info-content').innerHTML = html;
 
-  // Next nodes
-  const nexts = outAdj[n.id] || [];
-  const wrap = document.getElementById('next-nodes-wrap');
-  if (nexts.length) {{
-    document.getElementById('next-nodes-list').innerHTML = nexts.map(e => {{
-      const tn = nodeMap[e.id];
-      if (!tn) return '';
-      const kc2 = kindColors[tn.kind] || '#888';
-      return `<div class="next-chip" onclick="focusNode('${{e.id}}', false)">
-        <span class="next-chip-arrow">→</span>
-        <span class="next-chip-label" title="${{esc(tn.label)}}">${{esc(tn.label)}}</span>
-        <span class="next-chip-kind" style="background:${{kc2}}22;color:${{kc2}};border:1px solid ${{kc2}}">${{tn.kind}}</span>
-      </div>`;
-    }}).join('');
-    wrap.style.display = 'block';
-  }} else {{
-    wrap.style.display = 'none';
-  }}
-}}
+  renderConns('in',  n.incoming || []);
+  renderConns('out', n.outgoing || []);
+}
+function renderConns(dir, items) {
+  const wrap = document.getElementById('conn-' + dir + '-wrap');
+  const box  = document.getElementById('conn-' + dir);
+  const list = items.filter(x => nodeMap[x.id]);
+  if (!list.length) { wrap.style.display = 'none'; return; }
+  box.innerHTML = list.map(x => {
+    const kc = kindColors[(nodeMap[x.id]||{}).kind] || '#888';
+    return `<div class="conn-item" onclick="focusNode('${x.id}', false)">
+      <div class="conn-head">
+        <span class="conn-arrow">${dir === 'in' ? '⬅' : '➡'}</span>
+        <span class="conn-label">${esc(x.label)}</span>
+        <span class="conn-rel" style="background:${kc}22;color:${kc};border:1px solid ${kc}">${x.relation}</span>
+      </div>
+      <div class="conn-reason">${esc(x.reason || '')}</div>
+    </div>`;
+  }).join('');
+  wrap.style.display = 'block';
+}
 
-// ── Flow tab renderer ──
-function renderFlow(nodeId, entryId) {{
-  const ctxEl    = document.getElementById('flow-context');
-  const flowEl   = document.getElementById('flow-content');
-
-  // If a specific entryId is provided, render that path
-  if (entryId && TRAVERSALS[entryId]) {{
+// ── flow ──
+function renderFlow(nodeId, entryId) {
+  const ctxEl = document.getElementById('flow-context');
+  const flowEl = document.getElementById('flow-content');
+  if (entryId && TRAVERSALS[entryId]) {
     currentEntryId = entryId;
-    const path = TRAVERSALS[entryId];
-    const epNode = nodeMap[entryId];
+    const ep = nodeMap[entryId];
     ctxEl.style.display = 'flex';
-    ctxEl.innerHTML = `<span class="fc-label">Flow from:</span>
-      <span class="fc-name">⭐ ${{esc(shortLabel(epNode ? epNode.label : entryId, 30))}}</span>`;
-    renderFlowPath(path, nodeId, flowEl);
+    ctxEl.innerHTML = `<span style="color:var(--faint);text-transform:uppercase;font-size:10px">Flow from</span>
+      <span style="color:var(--gold)">⭐ ${esc(ep ? ep.label : entryId)}</span>`;
+    renderFlowPath(TRAVERSALS[entryId], nodeId, flowEl);
     return;
-  }}
-
-  // Node clicked without entry context — find reachable from entry points
-  if (!entryId && nodeId) {{
-    // Check if this is itself an entry point
-    if (ENTRY_SET.has(nodeId) && TRAVERSALS[nodeId]) {{
-      currentEntryId = nodeId;
-      ctxEl.style.display = 'flex';
-      ctxEl.innerHTML = `<span class="fc-label">Flow from:</span>
-        <span class="fc-name">⭐ ${{esc(shortLabel(nodeMap[nodeId]?.label || nodeId, 30))}}</span>`;
-      renderFlowPath(TRAVERSALS[nodeId], nodeId, flowEl);
-      return;
-    }}
-
-    // If we already have a context entry, find node in that path
-    if (currentEntryId && TRAVERSALS[currentEntryId]) {{
-      const path = TRAVERSALS[currentEntryId];
-      if (path.includes(nodeId)) {{
-        const epNode = nodeMap[currentEntryId];
-        ctxEl.style.display = 'flex';
-        ctxEl.innerHTML = `<span class="fc-label">Flow from:</span>
-          <span class="fc-name">⭐ ${{esc(shortLabel(epNode ? epNode.label : currentEntryId, 30))}}</span>`;
-        renderFlowPath(path, nodeId, flowEl);
-        return;
-      }}
-    }}
-
-    // Find all entry points that can reach this node
-    const reachableFrom = Object.entries(TRAVERSALS)
-      .filter(([eid, path]) => path.includes(nodeId))
-      .map(([eid]) => eid);
-
-    if (reachableFrom.length) {{
-      ctxEl.style.display = 'none';
-      flowEl.innerHTML = `
-        <div class="flow-hint" style="margin-bottom:8px">This node is reachable from:</div>
-        <div class="flow-entry-select">
-          ${{reachableFrom.slice(0, 8).map(eid => {{
-            const en = nodeMap[eid];
-            return `<span class="flow-ep-btn" onclick="renderFlow('${{nodeId}}','${{eid}}');switchTab('flow')">
-              ⭐ ${{esc(shortLabel(en ? en.label : eid, 22))}}
-            </span>`;
-          }}).join('')}}
-        </div>`;
-    }} else {{
-      ctxEl.style.display = 'none';
-      flowEl.innerHTML = '<div class="flow-hint">No entry point leads to this node — it may be a standalone utility or library.</div>';
-    }}
+  }
+  if (nodeId) {
+    if (ENTRY_SET.has(nodeId) && TRAVERSALS[nodeId]) return renderFlow(nodeId, nodeId);
+    if (currentEntryId && (TRAVERSALS[currentEntryId]||[]).includes(nodeId)) return renderFlow(nodeId, currentEntryId);
+    const from = Object.entries(TRAVERSALS).filter(([, p]) => p.includes(nodeId)).map(([e]) => e);
+    ctxEl.style.display = 'none';
+    flowEl.innerHTML = from.length
+      ? `<div class="flow-hint" style="padding:8px">Reachable from:</div>` +
+        from.slice(0, 10).map(eid => `<span class="flow-ep-btn" onclick="renderFlow('${nodeId}','${eid}');switchTab('flow')">⭐ ${esc((nodeMap[eid]||{}).label || eid)}</span>`).join('')
+      : '<div class="flow-hint">No entry point reaches this node — likely a standalone utility or a library.</div>';
     return;
-  }}
-
+  }
   ctxEl.style.display = 'none';
-  flowEl.innerHTML = '<div class="flow-hint">Click an ⭐ entry point above to see the full execution flow from entry → exit</div>';
-}}
-
-function renderFlowPath(path, activeId, el) {{
-  // Detect exit nodes: nodes in path with no outgoing edges that stay in path
-  const pathSet = new Set(path);
-  const isExit = id => !(outAdj[id] || []).some(e => pathSet.has(e.id));
-
-  const steps = path.slice(0, 40);
-  let html = '<div class="flow-path">';
-  steps.forEach((nid, i) => {{
-    const n = nodeMap[nid];
-    if (!n) return;
+  flowEl.innerHTML = '<div class="flow-hint">Pick an ⭐ entry point (chips above) to walk the execution flow from entry to 🏁 exit.</div>';
+}
+function renderFlowPath(path, activeId, el) {
+  const steps = path.slice(0, 50);
+  let html = '';
+  steps.forEach((nid, i) => {
+    const n = nodeMap[nid]; if (!n) return;
     const kc = kindColors[n.kind] || '#888';
-    const exit = isExit(nid);
-    const isActiveStep = nid === activeId;
-    const isEntryStep = i === 0;
-
     if (i > 0) html += '<div class="flow-connector"></div>';
-    html += `<div class="flow-step${{isActiveStep ? ' flow-active' : ''}}${{exit ? ' flow-exit' : ''}}"
-               onclick="focusNode('${{nid}}', false); switchTab('details')">
-      <div class="flow-num">${{i + 1}}</div>
-      <div class="flow-body">
-        <div class="flow-label" title="${{esc(n.label)}}">${{esc(shortLabel(n.label, 28))}}</div>
+    html += `<div class="flow-step${nid === activeId ? ' flow-active' : ''}${i === 0 ? ' f-entry' : ''}${EXIT_SET.has(nid) ? ' f-exit' : ''}"
+                 onclick="focusNode('${nid}', false); switchTab('details')">
+      <div class="flow-num">${i + 1}</div>
+      <div style="flex:1;min-width:0">
+        <div class="flow-label">${esc(n.label)}</div>
         <div class="flow-meta">
-          <span class="flow-kind" style="color:${{kc}}">${{n.kind}}</span>
-          ${{isEntryStep ? '<span class="flow-badge badge-entry">ENTRY</span>' : ''}}
-          ${{exit ? '<span class="flow-badge badge-exit">EXIT</span>' : ''}}
-          ${{n.file ? '<span style="font-size:9px;color:#444">' + esc(shortLabel(n.file, 22)) + '</span>' : ''}}
+          <span class="flow-kind" style="color:${kc}">${n.kind}</span>
+          ${i === 0 ? '<span class="flow-badge pt-entry">entry</span>' : ''}
+          ${EXIT_SET.has(nid) ? '<span class="flow-badge pt-exit">🏁 exit</span>' : ''}
+          ${n.file ? '<span class="flow-file">' + esc(n.file) + '</span>' : ''}
         </div>
       </div>
     </div>`;
-  }});
-  html += '</div>';
-  if (path.length > 40) {{
-    html += `<div class="flow-more">+${{path.length - 40}} more nodes in path</div>`;
-  }}
+  });
+  if (path.length > 50) html += `<div class="flow-more">+${path.length - 50} more nodes in path</div>`;
   el.innerHTML = html;
-}}
+}
 
-// ── Focus a node (select + pan + update panels) ──
-function focusNode(id, resetEntry) {{
+// ── structure tree ──
+function buildTree() {
+  const kids = {};
+  RAW.edges.forEach(e => {
+    if (e.relation !== 'contains') return;
+    (kids[e.from] = kids[e.from] || []).push(e.to);
+  });
+  const icons = { project:'🏠', package:'📁', file:'📄', class:'🏛', function:'ƒ', method:'·', import:'📚' };
+  const order = { package:0, file:1, class:2, function:3, method:4 };
+  function renderNode(id) {
+    const n = nodeMap[id]; if (!n) return '';
+    const children = (kids[id] || []).filter(c => nodeMap[c] && nodeMap[c].kind !== 'import');
+    children.sort((a, b) => (order[nodeMap[a].kind] ?? 9) - (order[nodeMap[b].kind] ?? 9) || nodeMap[a].label.localeCompare(nodeMap[b].label));
+    const openDefault = n.kind === 'project';
+    const flags = (n.is_entry_point ? ' ⭐' : '') + (n.is_exit_point ? ' 🏁' : '') + (n.is_sensitive ? ' 🔴' : '');
+    const caret = children.length ? `<span class="tree-caret${openDefault ? ' open' : ''}">▶</span>` : '<span class="tree-caret"></span>';
+    let html = `<li><div class="tree-row${['function','method'].includes(n.kind) ? ' dim-lbl' : ''}" data-id="${id}">
+        ${caret}<span class="tree-icon" style="color:${kindColors[n.kind]||'#888'}">${icons[n.kind]||'•'}</span>
+        <span class="tree-label">${esc(n.label)}${flags}</span>
+        ${children.length ? `<span class="tree-count">${children.length}</span>` : ''}
+      </div>`;
+    if (children.length) html += `<ul class="tree-kids${openDefault ? ' open' : ''}">${children.map(renderNode).join('')}</ul>`;
+    return html + '</li>';
+  }
+  document.getElementById('tree-pane').innerHTML = `<ul>${renderNode('__project__')}</ul>`;
+  document.getElementById('tree-pane').addEventListener('click', ev => {
+    const row = ev.target.closest('.tree-row'); if (!row) return;
+    const caret = row.querySelector('.tree-caret');
+    const kidsEl = row.parentElement.querySelector(':scope > .tree-kids');
+    if (kidsEl) { kidsEl.classList.toggle('open'); caret.classList.toggle('open'); }
+    focusNode(row.dataset.id, false);
+  });
+}
+buildTree();
+
+// ── focus ──
+function focusNode(id, resetEntry) {
+  if (!nodeMap[id]) return;
   currentNodeId = id;
   if (resetEntry) currentEntryId = ENTRY_SET.has(id) ? id : null;
-
   network.selectNodes([id]);
-  network.focus(id, {{ scale: 1.2, animation: {{ duration: 350 }} }});
-
-  const n = nodeMap[id];
-  if (n) renderDetails(n);
+  network.focus(id, { scale: Math.max(network.getScale(), 0.9), animation: { duration: 350 } });
+  renderDetails(nodeMap[id]);
   renderFlow(id, ENTRY_SET.has(id) ? id : (currentEntryId || null));
+  if (resetEntry && ENTRY_SET.has(id)) switchTab('flow'); else switchTab('details');
+}
+network.on('click', p => { if (p.nodes.length) focusNode(p.nodes[0], false); });
 
-  // Highlight active chip
-  document.querySelectorAll('.ep-chip').forEach(c => {{
-    c.classList.toggle('active', c.dataset.id === id);
-  }});
-}}
-
-// ── Build entry point chips ──
-const epBody   = document.getElementById('ep-chips');
-const epCount  = document.getElementById('ep-count');
-const eps = RAW.entry_points || [];
-epCount.textContent = eps.length;
-if (!eps.length) {{
-  epBody.innerHTML = '<span style="color:#444;font-size:11px">None detected</span>';
-}} else {{
-  eps.forEach(id => {{
-    const n = nodeMap[id];
-    if (!n) return;
-    const chip = document.createElement('span');
-    chip.className = 'ep-chip';
-    chip.dataset.id = id;
-    chip.innerHTML = `⭐ ${{esc(n.label)}} <span class="ep-type">${{n.entry_point_type||''}}</span>`;
-    chip.onclick = () => {{
-      focusNode(id, true);
-      // Auto-switch to flow tab when entry point is clicked
-      switchTab('flow');
-    }};
-    epBody.appendChild(chip);
-  }});
-  // Auto-open if few enough entries
-  if (eps.length <= 12) togglePanel('ep');
-}}
-
-// ── Build sensitive file chips ──
-const sensBody  = document.getElementById('sensitive-chips');
-const sensCount = document.getElementById('sensitive-count');
-const sfs = RAW.sensitive_files || [];
-sensCount.textContent = sfs.length;
-if (sfs.length) {{
-  sensCount.classList.add('warn');
-  sfs.forEach(id => {{
-    const n = nodeMap[id];
-    if (!n) return;
-    const count = (n.sensitive_meta || {{}}).finding_count || 1;
-    const chip = document.createElement('span');
-    chip.className = 'sensitive-chip';
-    chip.innerHTML = `🔴 ${{esc(n.label)}} <span style="font-size:10px;opacity:0.7">(${{count}})</span>`;
-    chip.onclick = () => focusNode(id, true);
-    sensBody.appendChild(chip);
-  }});
-  if (sfs.length <= 8) togglePanel('sensitive');
-}} else {{
-  sensBody.innerHTML = '<span style="color:#2a5a2a;font-size:11px">✓ None detected</span>';
-}}
-
-// ── Network click ──
-network.on('click', params => {{
-  if (params.nodes.length > 0) focusNode(params.nodes[0], false);
-}});
-
-// ── Search ──
-const searchEl  = document.getElementById('search');
+// ── search ──
+const searchEl = document.getElementById('search');
 const resultsEl = document.getElementById('search-results');
-searchEl.addEventListener('input', () => {{
+searchEl.addEventListener('input', () => {
   const q = searchEl.value.toLowerCase().trim();
   resultsEl.innerHTML = '';
-  if (!q) {{ resultsEl.style.display = 'none'; return; }}
-  const matches = RAW.nodes.filter(n => n.label.toLowerCase().includes(q)).slice(0, 25);
-  if (!matches.length) {{ resultsEl.style.display = 'none'; return; }}
+  if (!q) { resultsEl.style.display = 'none'; return; }
+  const matches = RAW.nodes.filter(n => n.label.toLowerCase().includes(q) || (n.file||'').toLowerCase().includes(q)).slice(0, 30);
+  if (!matches.length) { resultsEl.style.display = 'none'; return; }
   resultsEl.style.display = 'block';
-  matches.forEach(n => {{
+  matches.forEach(n => {
     const div = document.createElement('div');
     div.className = 'search-item';
     const kc = kindColors[n.kind] || '#888';
-    div.innerHTML = `<span style="color:${{kc}};font-size:10px;text-transform:uppercase;margin-right:5px">${{n.kind}}</span>${{esc(n.label)}}`;
-    div.onclick = () => {{
-      focusNode(n.id, false);
-      resultsEl.style.display = 'none';
-      searchEl.value = '';
-    }};
+    div.innerHTML = `<span style="color:${kc};font-size:10px;text-transform:uppercase;margin-right:6px">${n.kind}</span>${esc(n.label)}<span style="color:var(--faint);font-size:10px;margin-left:6px">${esc(n.file||'')}</span>`;
+    div.onclick = () => { focusNode(n.id, false); resultsEl.style.display = 'none'; searchEl.value = ''; };
     resultsEl.appendChild(div);
-  }});
-}});
-document.addEventListener('click', e => {{
-  if (!e.target.closest('#search-wrap')) resultsEl.style.display = 'none';
-}});
+  });
+});
+document.addEventListener('click', e => { if (!e.target.closest('#search-wrap')) resultsEl.style.display = 'none'; });
 </script>
 </body>
 </html>
@@ -672,7 +556,9 @@ document.addEventListener('click', e => {{
 
 
 def write_graph_html(graph: dict, out_dir: Path, title: str = "Code Graph") -> Path:
-    html = _HTML.format(title=title, graph_json=json.dumps(graph, ensure_ascii=False))
+    html = (_HTML
+            .replace("__TITLE__", title)
+            .replace("__GRAPH_JSON__", json.dumps(graph, ensure_ascii=False)))
     out = out_dir / "graph.html"
     out.write_text(html, encoding="utf-8")
     return out
@@ -686,9 +572,10 @@ _SECTION_ICONS = {
 }
 _SECTION_KEYS = list(_SECTION_ICONS)
 
+_SYNTH = ("__pkg__", "__project__")   # synthetic hierarchy nodes
+
 
 def _parse_summary_sections(text: str) -> dict[str, str]:
-    import re
     sections: dict[str, list[str]] = {}
     current = None
     for line in text.splitlines():
@@ -702,10 +589,8 @@ def _parse_summary_sections(text: str) -> dict[str, str]:
     return {k: " ".join(v) for k, v in sections.items() if v}
 
 
-def _render_node_md(n: dict) -> list[str]:
+def _summary_md(n: dict) -> list[str]:
     lines: list[str] = []
-    ep_tag = " ⭐ `entry-point`" if n.get("is_entry_point") else ""
-    lines.append(f"### `{n['label']}`{ep_tag} — `{n['file']}:{n['line']}`")
     if n.get("summary"):
         secs = _parse_summary_sections(n["summary"])
         if secs:
@@ -715,10 +600,90 @@ def _render_node_md(n: dict) -> list[str]:
         else:
             lines.append(n["summary"])
     elif n.get("enrich_error"):
-        lines.append(f"*⚠ Enrichment failed — LLM unreachable*")
+        lines.append("*⚠ Enrichment failed — LLM unreachable*")
     else:
         lines.append("*No summary available*")
+    return lines
+
+
+def _connections_md(n: dict, limit: int = 12) -> list[str]:
+    """Called-by / calls lists with the reason for every connection."""
+    lines: list[str] = []
+    inc = [x for x in n.get("incoming", []) if not x["id"].startswith(_SYNTH)]
+    out = [x for x in n.get("outgoing", []) if not x["id"].startswith(_SYNTH)]
+    if inc:
+        lines.append("**⬅ Called / referenced by:**")
+        for x in inc[:limit]:
+            lines.append(f"- `{x['label']}` *(via {x['relation']})* — {x['reason']}")
+        if len(inc) > limit:
+            lines.append(f"- *…+{len(inc) - limit} more*")
+    if out:
+        lines.append("**➡ Calls / uses:**")
+        for x in out[:limit]:
+            lines.append(f"- `{x['label']}` *(via {x['relation']})* — {x['reason']}")
+        if len(out) > limit:
+            lines.append(f"- *…+{len(out) - limit} more*")
+    return lines
+
+
+def _node_block_md(n: dict, heading: str = "###") -> list[str]:
+    flags = ""
+    if n.get("is_entry_point"):
+        flags += " ⭐`entry`"
+    if n.get("is_exit_point"):
+        flags += " 🏁`exit`"
+    if n.get("is_sensitive"):
+        flags += " 🔴`sensitive`"
+    loc = f" — `{n['file']}:{n.get('line', 0)}`" if n.get("file") else ""
+    lines = [f"{heading} `{n['label']}`{flags}{loc}", ""]
+    lines += _summary_md(n)
+    conns = _connections_md(n)
+    if conns:
+        lines.append("")
+        lines += conns
     lines.append("")
+    return lines
+
+
+def _project_tree_md(nodes: list[dict]) -> list[str]:
+    """ASCII tree of the real project layout: packages → files → entity counts."""
+    files = [n for n in nodes if n["kind"] == "file"]
+    entity_count: dict[str, int] = defaultdict(int)
+    for n in nodes:
+        if n["kind"] in ("class", "function", "method"):
+            entity_count[n["file"]] += 1
+
+    tree: dict = {}
+    for f in sorted(files, key=lambda x: x["file"]):
+        parts = f["file"].split("/")
+        cur = tree
+        for p in parts[:-1]:
+            cur = cur.setdefault(p + "/", {})
+        cur[parts[-1]] = f
+
+    lines: list[str] = ["```"]
+
+    def _walk(subtree: dict, prefix: str):
+        entries = sorted(subtree.items(), key=lambda kv: (not kv[0].endswith("/"), kv[0]))
+        for i, (name, val) in enumerate(entries):
+            last = i == len(entries) - 1
+            branch = "└── " if last else "├── "
+            if isinstance(val, dict) and not val.get("id"):
+                lines.append(f"{prefix}{branch}📁 {name}")
+                _walk(val, prefix + ("    " if last else "│   "))
+            else:
+                n = val
+                marks = ""
+                if n.get("is_entry_point"):
+                    marks += " ⭐"
+                if n.get("is_sensitive"):
+                    marks += " 🔴"
+                cnt = entity_count.get(n["file"], 0)
+                cnt_s = f"  ({cnt} entities)" if cnt else ""
+                lines.append(f"{prefix}{branch}📄 {name}{marks}{cnt_s}")
+
+    _walk(tree, "")
+    lines.append("```")
     return lines
 
 
@@ -726,109 +691,119 @@ def write_graph_understanding(graph: dict, out_dir: Path, project_path: str = ".
     nodes = graph["nodes"]
     edges = graph["edges"]
     entry_points = graph.get("entry_points", [])
+    exit_points = graph.get("exit_points", [])
     traversals = graph.get("traversals", {})
-
-    by_kind: dict[str, list] = defaultdict(list)
-    for n in nodes:
-        by_kind[n["kind"]].append(n)
     node_map = {n["id"]: n for n in nodes}
+    real_nodes = [n for n in nodes if not n["id"].startswith(_SYNTH)]
+    scan_meta = graph.get("scan_meta", {})
 
     lines: list[str] = [
         f"# Graph Understanding — `{project_path}`",
         "",
-        f"**{len(nodes)} nodes** · **{len(edges)} edges** · **{len(entry_points)} entry points**",
+        f"**{len(real_nodes)} nodes** · **{len(edges)} edges** · "
+        f"**{len(entry_points)} entry points** · **{len(exit_points)} exit points**"
+        + (f" · version `{scan_meta['version_tag']}`" if scan_meta.get("version_tag") else ""),
+        "",
+        "> Structured for AI agents and humans: project tree first, then entry→exit",
+        "> execution flows, then every entity per module with its summary and its",
+        "> connections (who calls it and what it calls — with reasons).",
         "",
     ]
 
-    lines += ["## Summary", "", "| Kind | Count |", "|------|-------|"]
-    for kind in ("file", "class", "function", "method", "import"):
-        c = len(by_kind.get(kind, []))
-        if c:
-            lines.append(f"| {kind.capitalize()} | {c} |")
+    # ── Project structure ────────────────────────────────────────────────
+    lines += ["---", "", "## 🗂 Project Structure", ""]
+    lines += _project_tree_md(real_nodes)
     lines.append("")
 
+    # ── Entry → exit ─────────────────────────────────────────────────────
+    lines += ["---", "", "## ⭐ Entry Points → 🏁 Exit Points", "",
+              "Execution enters the project at the entry points and terminates at the "
+              "exit points (reachable code with no further internal calls).", ""]
     if entry_points:
-        lines += ["---", "", "## ⭐ Entry Points & Traversal", "",
-                  "Entry points are the identified ways execution enters the codebase. "
-                  "Each shows the full BFS traversal — sequence of nodes reachable from that entry.", ""]
+        lines.append("**Entry points (where execution starts):**")
         for eid in entry_points:
             ep = node_map.get(eid)
-            if not ep:
-                continue
-            ep_type = ep.get("entry_point_type", "")
-            lines.append(f"### ⭐ `{ep['label']}` [{ep_type}] — `{ep['file']}:{ep['line']}`")
-            if ep.get("summary"):
-                secs = _parse_summary_sections(ep["summary"])
-                if secs.get("WHAT"):
-                    lines.append(f"**📌 WHAT:** {secs['WHAT']}")
-                if secs.get("WHY"):
-                    lines.append(f"**🎯 WHY:** {secs['WHY']}")
-            path = traversals.get(eid, [])
-            if path:
-                lines.append("")
-                lines.append("**Traversal path:**")
-                steps = []
-                for nid in path[:25]:
-                    n = node_map.get(nid)
-                    steps.append(f"`{n['label']}`" if n else f"`{nid}`")
-                lines.append(" → ".join(steps))
-                if len(path) > 25:
-                    lines.append(f"*…+{len(path) - 25} more nodes*")
-            lines.append("")
+            if ep:
+                lines.append(f"- ⭐ `{ep['label']}` [{ep.get('entry_point_type','')}] — `{ep['file']}:{ep.get('line',0)}`")
+    else:
+        lines.append("*No entry points detected.*")
+    lines.append("")
+    if exit_points:
+        lines.append("**Exit points (where execution terminates):**")
+        for xid in exit_points:
+            xn = node_map.get(xid)
+            if xn:
+                lines.append(f"- 🏁 `{xn['label']}` — `{xn['file']}:{xn.get('line',0)}`")
+    else:
+        lines.append("*No exit points detected.*")
+    lines.append("")
 
-    # Sensitive files section
-    sensitive_nodes = [n for n in nodes if n.get("is_sensitive")]
+    for eid in entry_points:
+        ep = node_map.get(eid)
+        if not ep:
+            continue
+        lines.append(f"### Flow from ⭐ `{ep['label']}`")
+        path = traversals.get(eid, [])
+        if path:
+            steps = []
+            for nid in path[:30]:
+                n = node_map.get(nid)
+                if not n:
+                    continue
+                mark = "🏁 " if nid in exit_points else ""
+                steps.append(f"`{mark}{n['label']}`")
+            lines.append(" → ".join(steps))
+            if len(path) > 30:
+                lines.append(f"*…+{len(path) - 30} more nodes*")
+        else:
+            lines.append("*No outgoing flow recorded.*")
+        lines.append("")
+
+    # ── Sensitive files ──────────────────────────────────────────────────
+    sensitive_nodes = [n for n in real_nodes if n.get("is_sensitive")]
     if sensitive_nodes:
         lines += ["---", "", "## 🔴 Sensitive Files", "",
-                  "> ⚠ These files contain patterns matching hardcoded credentials, PII, or secrets.", ""]
+                  "> ⚠ These files contain (or by nature hold) credentials, PII, or secrets. "
+                  "Never log, commit, or expose their values.", ""]
         for n in sensitive_nodes:
-            meta = n.get("sensitive_meta", {})
-            lines.append(f"### 🔴 `{n['label']}` — HIGHLY SENSITIVE")
-            for f in meta.get("findings", []):
-                lines.append(f"- **{f['category']}** (line {f['line']}): {f['description']}")
+            lines.append(f"### 🔴 `{n['label']}` — {n.get('sensitive_meta', {}).get('worst_severity', 'high').upper()}")
+            for f in n.get("sensitive_meta", {}).get("findings", []):
+                loc = f" (line {f['line']})" if f.get("line") else ""
+                lines.append(f"- **{f['category']}**{loc}: {f['description']}")
             lines.append("")
     else:
         lines += ["---", "", "## ✅ Sensitive Files", "",
                   "No hardcoded credentials, PII, or secrets detected.", ""]
 
-    if by_kind.get("file"):
-        lines += ["---", "", "## Files", ""]
-        for n in by_kind["file"]:
-            lines += _render_node_md(n)
+    # ── Modules: package-wise, mirroring the project layout ─────────────
+    lines += ["---", "", "## 📦 Modules (package-wise, mirrors the project layout)", ""]
+    files = [n for n in real_nodes if n["kind"] == "file"]
+    by_dir: dict[str, list[dict]] = defaultdict(list)
+    for f in files:
+        d = "/".join(f["file"].split("/")[:-1]) or "(project root)"
+        by_dir[d].append(f)
 
-    if by_kind.get("class"):
-        lines += ["---", "", "## Classes", ""]
-        for n in by_kind["class"]:
-            lines += _render_node_md(n)
+    entities_by_file: dict[str, list[dict]] = defaultdict(list)
+    for n in real_nodes:
+        if n["kind"] in ("class", "function", "method"):
+            entities_by_file[n["file"]].append(n)
 
-    if by_kind.get("function"):
-        lines += ["---", "", "## Functions", ""]
-        for n in by_kind["function"]:
-            lines += _render_node_md(n)
+    for d in sorted(by_dir):
+        lines.append(f"### 📁 `{d}/`" if d != "(project root)" else "### 📁 project root")
+        lines.append("")
+        for f in sorted(by_dir[d], key=lambda x: x["file"]):
+            lines += _node_block_md(f, heading="####")
+            ents = sorted(entities_by_file.get(f["file"], []),
+                          key=lambda x: (x.get("line", 0), x["label"]))
+            for e in ents:
+                lines += _node_block_md(e, heading="#####")
 
-    if by_kind.get("method"):
-        lines += ["---", "", "## Methods", ""]
-        for n in by_kind["method"]:
-            lines += _render_node_md(n)
-
-    if by_kind.get("import"):
-        lines += ["---", "", "## Libraries & Dependencies", "",
-                  "> *Live version checks and CVE lookups coming in v1.1*", ""]
-        for n in sorted(by_kind["import"], key=lambda x: x["label"]):
-            lines.append(f"### `{n['label']}`")
-            if n.get("summary"):
-                secs = _parse_summary_sections(n["summary"])
-                if secs:
-                    for key in _SECTION_KEYS:
-                        if key in secs:
-                            lines.append(f"**{_SECTION_ICONS[key]} {key}:** {secs[key]}")
-                else:
-                    lines.append(n["summary"])
-            elif n.get("enrich_error"):
-                lines.append("*⚠ Enrichment failed — LLM unreachable*")
-            else:
-                lines.append("*No summary available*")
-            lines.append("")
+    # ── Libraries ────────────────────────────────────────────────────────
+    imports = [n for n in real_nodes if n["kind"] == "import"]
+    if imports:
+        lines += ["---", "", "## 📚 Libraries & Dependencies", ""]
+        for n in sorted(imports, key=lambda x: x["label"]):
+            lines += _node_block_md(n, heading="###")
 
     out = out_dir / "graph_understanding.md"
     out.write_text("\n".join(lines), encoding="utf-8")

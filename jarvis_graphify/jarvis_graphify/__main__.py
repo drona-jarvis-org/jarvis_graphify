@@ -8,7 +8,7 @@ from pathlib import Path
 from . import __version__
 from .config import load_gate_config, create_settings, load_exclusions, load_settings_mode
 from .scanner import scan_directory
-from .enricher import enrich_nodes, preflight_llm
+from .enricher import enrich_nodes, preflight_llm, attach_neighbor_context
 from .cli_enricher import find_cli, enrich_nodes_via_cli
 
 _CLI_HINTS = {"claude": "`claude` CLI", "cursor": "`cursor-agent` CLI", "codex": "`codex` CLI"}
@@ -198,6 +198,7 @@ def _cmd_scan(args) -> int:
     # ── 1. Scan ──────────────────────────────────────────────────────────────
     print("\n[1/3] Scanning codebase…")
     result = scan_directory(root, exclusions=exclusions)
+    attach_neighbor_context(result)
     n_code  = sum(1 for n in result.nodes if n.kind != "import")
     n_libs  = sum(1 for n in result.nodes if n.kind == "import")
     n_eps   = sum(1 for n in result.nodes if n.is_entry_point)
@@ -268,7 +269,7 @@ def _cmd_scan(args) -> int:
 
     # ── 3. Build + render ────────────────────────────────────────────────────
     print("\n[3/3] Building graph and writing outputs…")
-    graph = build_graph(result)
+    graph = build_graph(result, project_name=root.name)
 
     n_sensitive = len(graph.get("sensitive_files", []))
     if enriched:
@@ -349,6 +350,7 @@ def _cmd_update(args) -> int:
         force_libraries=args.force_libraries,
         enrich=not args.no_enrich and not use_cli,
     )
+    attach_neighbor_context(result)
 
     n_reused = len(result.nodes) - n_enriched
     n_eps = sum(1 for n in result.nodes if n.is_entry_point)
@@ -392,7 +394,7 @@ def _cmd_update(args) -> int:
 
     # ── 3. Rebuild graph ─────────────────────────────────────────────────────
     print("\n[3/3] Rebuilding graph…")
-    graph = build_graph(result)
+    graph = build_graph(result, project_name=root.name)
 
     if args.no_enrich:
         _write_intermediate(root, out_dir, graph)
@@ -435,7 +437,8 @@ def _cmd_render(args) -> int:
         return 1
 
     graph.pop("scan_meta", None)  # re-stamped by _finalise_outputs
-    n_empty = sum(1 for n in graph.get("nodes", []) if not n.get("summary"))
+    n_empty = sum(1 for n in graph.get("nodes", [])
+                  if not n.get("summary") and n.get("kind") not in ("project", "package"))
     if n_empty:
         print(f"  ⚠ {n_empty} node(s) still have empty summaries")
 
