@@ -378,7 +378,7 @@ function switchTab(name) {
 }
 
 // ── summary parsing ──
-const SECTION_KEYS = ['WHAT','WHY','IMPACT','EXTEND','DECAY','VULNERABILITIES'];
+const SECTION_KEYS = ['WHAT','WHY','IMPACT','VULNERABILITIES','EXTEND','DECAY'];
 const SECTION_ICONS = { WHAT:'📌', WHY:'🎯', IMPACT:'⚡', EXTEND:'🔧', DECAY:'⏳', VULNERABILITIES:'🔴' };
 function parseSummary(text) {
   if (!text) return null;
@@ -428,8 +428,11 @@ function renderDetails(n) {
     });
     html += '</div>';
   }
-  if (n.summary) {
-    const secs = parseSummary(n.summary);
+  const secsField = n.sections && Object.keys(n.sections).length
+    ? Object.fromEntries(Object.entries(n.sections).map(([k, v]) => [k.toUpperCase(), [v]]))
+    : null;
+  if (secsField || n.summary) {
+    const secs = secsField || parseSummary(n.summary);
     if (secs) {
       SECTION_KEYS.forEach(k => {
         if (secs[k] && secs[k].length)
@@ -605,7 +608,7 @@ def write_graph_html(graph: dict, out_dir: Path, title: str = "Code Graph") -> P
 
 _SECTION_ICONS = {
     "WHAT": "📌", "WHY": "🎯", "IMPACT": "⚡",
-    "EXTEND": "🔧", "DECAY": "⏳", "VULNERABILITIES": "🔴",
+    "VULNERABILITIES": "🔴", "EXTEND": "🔧", "DECAY": "⏳",
 }
 _SECTION_KEYS = list(_SECTION_ICONS)
 
@@ -628,6 +631,12 @@ def _parse_summary_sections(text: str) -> dict[str, str]:
 
 def _summary_md(n: dict) -> list[str]:
     lines: list[str] = []
+    secs_field = {k.upper(): v for k, v in (n.get("sections") or {}).items()}
+    if secs_field:
+        for key in _SECTION_KEYS:
+            if key in secs_field:
+                lines.append(f"**{_SECTION_ICONS[key]} {key}:** {secs_field[key]}")
+        return lines
     if n.get("summary"):
         secs = _parse_summary_sections(n["summary"])
         if secs:

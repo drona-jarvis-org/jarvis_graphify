@@ -72,14 +72,18 @@ jarvis-graphify .
      └── AGENTS.md                          ← Codex / OpenAI rule        ← auto-injected
 ```
 
-Every node in the graph gets a **working summary** written by your LLM:
+Every node in the graph — **folders included** — gets the same structured sections,
+stored per node in `graph.json` (`sections`) and rendered separately in the UI:
 
-| Node type | Summary sections |
-|-----------|-----------------|
-| File | WHAT · WHY · IMPACT · EXTEND |
-| Class | WHAT · WHY · IMPACT · EXTEND |
-| Function / Method | WHAT · WHY · IMPACT · EXTEND |
-| Library / Import | WHAT · WHY · IMPACT · DECAY · VULNERABILITIES |
+| Node type | Sections |
+|-----------|----------|
+| Project / Folder (package) | WHAT · WHY · IMPACT (·%) · VULNERABILITIES |
+| File | WHAT · WHY · IMPACT (·%) · VULNERABILITIES · EXTEND |
+| Class / Function / Method | WHAT · WHY · IMPACT (·%) · VULNERABILITIES · EXTEND |
+| Library / Import | WHAT · WHY · IMPACT · DECAY · VULNERABILITIES + 📡 live intel |
+
+IMPACT always carries the measured blast radius (~% of code that depends on the node);
+VULNERABILITIES covers the node's own weaknesses and is never left blank.
 
 Plus:
 - **⭐ Entry point detection** — `main()`, HTTP routes, CLI commands, `__main__` blocks
@@ -692,6 +696,17 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 - Library VULNERABILITIES never answer just "not known" — specific CVEs or inherent risk classes + "verify against OSV.dev"
 - Summaries upgraded to contribution grade: inputs/outputs, side effects, dependent flows named — with caller/callee context fed into every prompt
 - HTML UI overhaul: top toolbar (fit/zoom/physics), entry/exit/sensitive chips, Details · Flow · Structure tabs, connection cards with reasons, smooth scroll/zoom/keyboard navigation
+
+**Uniform structured sections on EVERY node (folders included)**
+- Every node — project, folder/package, file, class, function, method, library — carries
+  the same separate sections: **WHAT** (short detail), **WHY** (why it exists in the project),
+  **IMPACT** (what breaks + rough % of code affected, measured), **VULNERABILITIES**
+  (of the node itself — never blank), plus EXTEND for code and DECAY for libraries
+- Stored as a structured `sections` object per node in `graph.json` AND rendered as
+  separate coloured sections in the HTML details pane and the report
+- Folders/project are now first-class enriched nodes (LLM/AI writes their sections;
+  deterministic fallbacks guarantee all four sections even on structure-only scans)
+- Folder impact % inherits the highest-impact entity inside the folder
 
 **Deep understanding upgrades**
 - **⚡ Measured blast radius**: every node carries `impact_pct` — the % of code entities that transitively depend on it — quoted in IMPACT summaries, shown as a badge in the UI and in the report

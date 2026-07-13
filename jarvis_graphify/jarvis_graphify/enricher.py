@@ -51,7 +51,8 @@ Analyze this function and answer the four questions in order, each on a new line
 
 WHAT: Mechanics — algorithm, parameters, return value, side effects (I/O, network, state mutation), errors raised.
 WHY: The role it plays in THIS project — which flow/feature needs it, and why it lives here (see who calls it).
-IMPACT: What concretely breaks if it is removed or returns wrong results — name the dependent callers/flows, state the blast radius using the measured structural impact percentage provided below, and flag any security concern visible in this function itself (injection, unvalidated input, secrets, unsafe I/O).
+IMPACT: What concretely breaks if it is removed or returns wrong results — name the dependent callers/flows, state the blast radius using the measured structural impact percentage provided below.
+VULNERABILITIES: Security weaknesses IN THIS NODE — injection, unvalidated input, hardcoded secrets, unsafe I/O/deserialisation, path traversal, missing auth. If none are visible, say "No direct vulnerabilities observed" and name what to watch for when extending it.
 EXTEND: How to safely modify or extend it — where new logic goes, what contracts/invariants must be preserved.
 
 """ + _QUALITY_BAR + """
@@ -70,7 +71,8 @@ Analyze this class method and answer the four questions in order, each on a new 
 
 WHAT: Mechanics — algorithm, parameters, return value, side effects, errors raised.
 WHY: The responsibility it carries on its class and which flows need it (see who calls it).
-IMPACT: What concretely breaks if removed or wrong — name the dependent callers/flows, state the blast radius using the measured structural impact percentage provided below, and flag any security concern visible in this method itself.
+IMPACT: What concretely breaks if removed or wrong — name the dependent callers/flows, state the blast radius using the measured structural impact percentage provided below.
+VULNERABILITIES: Security weaknesses IN THIS NODE — injection, unvalidated input, hardcoded secrets, unsafe I/O/deserialisation, path traversal, missing auth. If none are visible, say "No direct vulnerabilities observed" and name what to watch for when extending it.
 EXTEND: How to override or extend safely — contracts and invariants to preserve.
 
 """ + _QUALITY_BAR + """
@@ -89,7 +91,8 @@ Analyze this class and answer the four questions in order, each on a new line pr
 
 WHAT: Responsibility, core state/data it owns, and its key methods' collective behaviour.
 WHY: The domain concept or service it models in THIS project and which flows instantiate/use it.
-IMPACT: What depends on it and what breaks if it is removed or refactored — be specific, state the blast radius using the measured structural impact percentage provided below, and flag any security concern in this class itself.
+IMPACT: What depends on it and what breaks if it is removed or refactored — be specific, state the blast radius using the measured structural impact percentage provided below.
+VULNERABILITIES: Security weaknesses IN THIS NODE — injection, unvalidated input, hardcoded secrets, unsafe I/O/deserialisation, path traversal, missing auth. If none are visible, say "No direct vulnerabilities observed" and name what to watch for when extending it.
 EXTEND: How to subclass or extend — override points, initialisation requirements, invariants.
 
 """ + _QUALITY_BAR + """
@@ -109,6 +112,7 @@ Analyze this source file and answer the four questions in order, each on a new l
 WHAT: What it contains and implements — its entities and their collective purpose.
 WHY: Its architectural role in the project — which layer/module it belongs to and why.
 IMPACT: What breaks if it is removed or corrupted — name dependent files/flows and state the blast radius using the measured structural impact percentage provided below.
+VULNERABILITIES: Security weaknesses in this file's code (injection, secrets, unsafe I/O…). If none visible, say "No direct vulnerabilities observed" plus what to watch for.
 EXTEND: How to add functionality via this file — where new entities belong.
 
 """ + _QUALITY_BAR + """
@@ -117,6 +121,36 @@ File path: {label}
 Contains / connects to: {callees}
 Referenced by: {callers}
 Structural impact (measured): ~{impact}% of code entities depend on this node.
+""",
+
+    "package": """\
+Analyze this FOLDER/PACKAGE of a software project and answer the four questions in order, each on a new line prefixed with its label:
+
+WHAT: What this folder contains and what its modules collectively do — good short detail.
+WHY: Why this folder exists in the project — the architectural layer/domain it groups and why it is separated.
+IMPACT: What breaks if this folder is removed or its contracts change — name dependent flows and state the blast radius using the measured structural impact percentage provided below.
+VULNERABILITIES: Security posture of this folder — sensitive files inside, risky patterns across its modules, exposure points. If nothing concrete, say "No direct vulnerabilities observed" plus what to watch.
+
+""" + _QUALITY_BAR + """
+
+Folder path: {file}/
+Direct contents: {callees}
+Referenced by: {callers}
+Structural impact (measured): ~{impact}% of code entities depend on this node.
+""",
+
+    "project": """\
+Analyze this software PROJECT as a whole and answer the four questions in order, each on a new line prefixed with its label:
+
+WHAT: What the project does end-to-end — good short detail of its purpose and main capabilities.
+WHY: The problem it solves and for whom.
+IMPACT: The most critical parts (highest blast radius) and what breaks first if they fail.
+VULNERABILITIES: Overall security posture — sensitive files, vulnerable dependencies, exposure points.
+
+""" + _QUALITY_BAR + """
+
+Project name: {label}
+Top-level contents: {callees}
 """,
 
     "import": """\

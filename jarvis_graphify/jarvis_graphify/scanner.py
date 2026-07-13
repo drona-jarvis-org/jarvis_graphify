@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Literal
 from .sensitive import scan_file_for_sensitive, summarise_findings
 
-NodeKind = Literal["function", "class", "method", "import", "file"]
+NodeKind = Literal["function", "class", "method", "import", "file", "package", "project"]
 
 _IGNORE_DIRS = {
     ".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
@@ -473,7 +473,36 @@ def scan_directory(root: Path, exclusions: dict | None = None) -> ScanResult:
 
     _drop_local_imports(result)
     _resolve_calls(result)
+    _add_hierarchy(result, root.name)
     return result
+
+
+def _add_hierarchy(result: ScanResult, project_name: str) -> None:
+    """Create project + package (folder) nodes mirroring the directory layout.
+
+    They are first-class CodeNodes so they flow through LLM/AI enrichment and
+    get the same WHAT/WHY/IMPACT/VULNERABILITIES sections as every other node."""
+    root_id = "__project__"
+    result.nodes.append(CodeNode(
+        id=root_id, label=project_name, kind="project", file="", line=0,
+    ))
+
+    seen_pkgs: set[str] = set()
+    for fn in [n for n in result.nodes if n.kind == "file"]:
+        parts = fn.file.split("/")
+        parent = root_id
+        for depth in range(len(parts) - 1):
+            pkg_path = "/".join(parts[:depth + 1])
+            pkg_id = "__pkg__" + pkg_path.replace("/", "_").replace(".", "_").lower()
+            if pkg_id not in seen_pkgs:
+                seen_pkgs.add(pkg_id)
+                result.nodes.append(CodeNode(
+                    id=pkg_id, label=parts[depth] + "/", kind="package",
+                    file=pkg_path, line=0,
+                ))
+            result.edges.append(CodeEdge(parent, pkg_id, "contains"))
+            parent = pkg_id
+        result.edges.append(CodeEdge(parent, fn.id, "contains"))
 
 
 def _drop_local_imports(result: ScanResult) -> None:

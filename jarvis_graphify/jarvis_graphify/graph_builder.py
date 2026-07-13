@@ -1,6 +1,7 @@
 """Assemble scanned + enriched nodes/edges into a serialisable graph dict."""
 from __future__ import annotations
 import json
+import re
 from collections import defaultdict, deque
 from .scanner import ScanResult, NodeKind
 
@@ -123,39 +124,57 @@ def compute_impact_pct(nodes, edges) -> dict[str, int]:
             seen.add(cur)
             stack.extend(rev.get(cur, []))
         impact[nid] = round(len(seen & set(code_ids)) * 100 / total)
+
+    # Folders / project inherit the highest impact inside their subtree —
+    # a folder is at least as critical as the most depended-on thing in it.
+    kids: dict[str, list[str]] = defaultdict(list)
+    for e in edges:
+        src = e.source if hasattr(e, "source") else e["from"]
+        dst = e.target if hasattr(e, "target") else e["to"]
+        rel = e.relation if hasattr(e, "relation") else e["relation"]
+        if rel == "contains":
+            kids[src].append(dst)
+
+    def _subtree_max(nid: str, seen: set) -> int:
+        best = impact.get(nid, 0)
+        for c in kids.get(nid, []):
+            if c not in seen:
+                seen.add(c)
+                best = max(best, _subtree_max(c, seen))
+        return best
+
+    for n in nodes:
+        kind = getattr(n, "kind", None) or (n.get("kind") if isinstance(n, dict) else None)
+        if kind in ("package", "project"):
+            nid = getattr(n, "id", None) or n["id"]
+            impact[nid] = _subtree_max(nid, {nid})
     return impact
 
 
-# ── Package hierarchy ──────────────────────────────────────────────────────
+# ── Summary sections ────────────────────────────────────────────────────────
 
-def _package_nodes_and_edges(result: ScanResult, project_name: str):
-    """Synthesize project/package (folder) nodes so the graph mirrors the
-    real directory structure: project → packages → subfolders → files."""
-    pkg_nodes: list[dict] = []
-    pkg_edges: list[tuple[str, str]] = []   # (parent_id, child_id)
-    seen_pkgs: set[str] = set()
+SECTION_KEYS = ("WHAT", "WHY", "IMPACT", "VULNERABILITIES", "EXTEND", "DECAY")
+_SECTION_RE = re.compile(
+    r"^(WHAT|WHY|IMPACT|VULNERABILITIES|EXTEND|DECAY):\s*(.*)", re.IGNORECASE)
 
-    root_id = "__project__"
-    pkg_nodes.append({"id": root_id, "label": project_name, "kind": "project",
-                      "file": "", "line": 0, "path": ""})
 
-    file_nodes = [n for n in result.nodes if n.kind == "file"]
-    for fn in file_nodes:
-        parts = fn.file.split("/")
-        parent = root_id
-        for depth in range(len(parts) - 1):
-            pkg_path = "/".join(parts[:depth + 1])
-            pkg_id = "__pkg__" + pkg_path.replace("/", "_").replace(".", "_").lower()
-            if pkg_id not in seen_pkgs:
-                seen_pkgs.add(pkg_id)
-                pkg_nodes.append({"id": pkg_id, "label": parts[depth] + "/",
-                                  "kind": "package", "file": pkg_path, "line": 0,
-                                  "path": pkg_path})
-            pkg_edges.append((parent, pkg_id))
-            parent = pkg_id
-        pkg_edges.append((parent, fn.id))
-
-    return pkg_nodes, pkg_edges
+def parse_sections(text: str) -> dict[str, str]:
+    """Split a summary into its labelled sections (lower-case keys)."""
+    if not text:
+        return {}
+    sections: dict[str, list[str]] = {}
+    current = None
+    for line in text.splitlines():
+        stripped = line.strip()
+        m = _SECTION_RE.match(stripped)
+        if m:
+            current = m.group(1).lower()
+            sections[current] = [m.group(2)] if m.group(2) else []
+        elif current and stripped:
+            sections[current].append(stripped)
+    if not sections and text.strip():
+        return {"what": text.strip()}
+    return {k: " ".join(v).strip() for k, v in sections.items() if v}
 
 
 # ── Main builder ───────────────────────────────────────────────────────────
@@ -208,7 +227,8 @@ def build_graph(result: ScanResult, project_name: str = "project") -> dict:
             "docstring": n.docstring,
             "color": color,
             "shape": shape,
-            "size": 26 if n.is_entry_point else (20 if n.kind == "file" else 14),
+            "size": (30 if n.kind == "project" else 22 if n.kind == "package"
+                     else 26 if n.is_entry_point else 20 if n.kind == "file" else 14),
             "is_entry_point": n.is_entry_point,
             "entry_point_type": n.entry_point_type,
             "is_sensitive": is_sensitive,
@@ -217,19 +237,6 @@ def build_graph(result: ScanResult, project_name: str = "project") -> dict:
             "lib_meta": lib_meta,
         })
 
-    # ── Package / folder hierarchy nodes (graph mirrors the project tree) ──
-    pkg_nodes, pkg_edges = _package_nodes_and_edges(result, project_name)
-    for p in pkg_nodes:
-        vis_nodes.append({
-            "id": p["id"], "label": p["label"], "kind": p["kind"],
-            "file": p["file"], "line": 0, "summary": "", "enrich_error": "",
-            "docstring": "", "color": _KIND_COLORS[p["kind"]],
-            "shape": _KIND_SHAPES[p["kind"]],
-            "size": 30 if p["kind"] == "project" else 22,
-            "is_entry_point": False, "entry_point_type": "",
-            "is_sensitive": False, "sensitive_meta": {},
-            "title": (f"{p['kind']}: {p['label']}"), "lib_meta": {},
-        })
     all_ids = {n["id"] for n in vis_nodes}
 
     vis_edges = []
@@ -249,8 +256,6 @@ def build_graph(result: ScanResult, project_name: str = "project") -> dict:
             "title": relation,
         })
 
-    for parent, child in pkg_edges:
-        _add_edge(parent, child, "contains")
     for e in result.edges:
         _add_edge(e.source, e.target, e.relation)
 
@@ -322,22 +327,78 @@ def build_graph(result: ScanResult, project_name: str = "project") -> dict:
             kinds[d["kind"]] += 1
         entries = [d for d in desc if d.get("is_entry_point")]
         entries.sort(key=lambda d: (d["kind"] != "function", d["label"]))
-        parts = []
-        if kinds.get("package"):
-            parts.append(f"{kinds['package']} subfolder(s)")
-        if kinds.get("file"):
-            parts.append(f"{kinds['file']} file(s)")
-        n_ent = kinds.get("class", 0) + kinds.get("function", 0) + kinds.get("method", 0)
-        if n_ent:
-            parts.append(f"{n_ent} code entities")
-        label = "Project root" if n["kind"] == "project" else "Folder"
-        auto = f"{label} with " + (", ".join(parts) if parts else "no scanned content") + "."
         if entries:
             n["start_here"] = {"id": entries[0]["id"], "label": entries[0]["label"],
                                "file": entries[0].get("file", "")}
-            auto += f" Start traversing at ⭐ {entries[0]['label']}."
-        if not n.get("summary"):
-            n["summary"] = auto
+        n["_desc_stats"] = {
+            "kinds": dict(kinds),
+            "files": [d["label"] for d in desc if d["kind"] == "file"][:8],
+            "sensitive": [d["label"] for d in desc if d.get("is_sensitive")],
+            "vuln_libs": [d["label"] for d in desc if d["kind"] == "import"
+                          and (d.get("lib_meta") or {}).get("osv_vuln_count")],
+        }
+
+    # ── Structured sections on EVERY node (also stored in graph.json) ───────
+    # what / why / impact / vulnerabilities (+ extend / decay) as separate
+    # fields, with the measured impact % guaranteed inside IMPACT, and
+    # deterministic fallbacks so folders/files always have all four sections.
+    for n in vis_nodes:
+        secs = parse_sections(n.get("summary", ""))
+        pct = n.get("impact_pct", 0)
+        stats = n.pop("_desc_stats", None)
+
+        if n["kind"] in ("project", "package") and stats:
+            k = stats["kinds"]
+            n_ent = k.get("class", 0) + k.get("function", 0) + k.get("method", 0)
+            label = "the project root" if n["kind"] == "project" else f"the `{n['file']}/` folder"
+            contents = ", ".join(x for x in (
+                f"{k['package']} subfolder(s)" if k.get("package") else "",
+                f"{k['file']} file(s)" if k.get("file") else "",
+                f"{n_ent} code entities" if n_ent else "") if x) or "no scanned content"
+            key_files = ", ".join(stats["files"]) if stats["files"] else ""
+            secs.setdefault("what",
+                            f"Contains {contents}" + (f" — key files: {key_files}." if key_files else "."))
+            secs.setdefault("why",
+                            f"Groups this part of the codebase as {label}, keeping related "
+                            "modules together in the project structure.")
+            secs.setdefault("impact",
+                            "Removing or breaking this folder takes down everything defined inside it"
+                            + (f", including entry point ⭐ {n['start_here']['label']}" if n.get("start_here") else "") + ".")
+            vuln_bits = []
+            if stats["sensitive"]:
+                vuln_bits.append("contains sensitive file(s): " + ", ".join(stats["sensitive"]))
+            if stats["vuln_libs"]:
+                vuln_bits.append("uses libraries with known OSV vulnerabilities: " + ", ".join(stats["vuln_libs"]))
+            secs.setdefault("vulnerabilities",
+                            ("⚠ " + "; ".join(vuln_bits) + ".") if vuln_bits
+                            else "No sensitive files or vulnerable libraries detected inside this folder.")
+            if n.get("start_here") and "Start traversing" not in secs.get("what", ""):
+                secs["what"] += f" Start traversing at ⭐ {n['start_here']['label']}."
+
+        if n["kind"] == "file" and n.get("is_sensitive"):
+            if not secs.get("vulnerabilities"):
+                finds = (n.get("sensitive_meta") or {}).get("findings", [])
+                secs["vulnerabilities"] = "⚠ Sensitive content detected: " + \
+                    "; ".join(f["description"] for f in finds[:4])
+            secs.setdefault("what", "Non-code configuration/credential file tracked "
+                                    "for sensitive-data protection.")
+            secs.setdefault("why", "Holds runtime configuration or secrets the "
+                                   "application needs; kept out of source logic.")
+            secs.setdefault("impact", "Leaking or corrupting this file compromises "
+                                      "credentials/config for every flow that uses them.")
+
+        # Guarantee the measured % inside IMPACT for every node that has one
+        if pct > 0 and n["kind"] not in ("project",):
+            impact_note = f"Roughly ~{pct}% of the codebase depends on this node."
+            if "impact" not in secs:
+                secs["impact"] = impact_note
+            elif "%" not in secs["impact"]:
+                secs["impact"] = secs["impact"].rstrip(".") + f". {impact_note}"
+
+        n["sections"] = secs
+        # keep `summary` in sync so search/snippets/older tooling keep working
+        if secs and not n.get("summary"):
+            n["summary"] = "\n".join(f"{k.upper()}: {v}" for k, v in secs.items())
 
     sensitive_ids = [n["id"] for n in vis_nodes if n.get("is_sensitive")]
 

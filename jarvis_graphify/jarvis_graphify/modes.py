@@ -74,11 +74,17 @@ names, domain terms, naming conventions) in every summary. Each node in
 calls, with reasons), an `impact_pct` (measured % of code that depends on it —
 quote it in IMPACT), and libraries carry `lib_meta` (live latest version + OSV
 vulnerabilities) — use all of it and reference entities BY NAME.
-Write into each node's `summary` field:
+Write into each node's `summary` field — EVERY node (folders too) gets ALL sections:
 - code nodes (`file` / `class` / `function` / `method`):
-  `WHAT: ...` newline `WHY: ...` newline `IMPACT: ...` newline `EXTEND: ...`
+  `WHAT / WHY / IMPACT / VULNERABILITIES / EXTEND` (newline-separated)
+- folder nodes (`package`) and the `project` node:
+  `WHAT / WHY / IMPACT / VULNERABILITIES`
 - library nodes (`import`):
-  `WHAT / WHY / IMPACT / DECAY: LOW|MEDIUM|HIGH — ... / VULNERABILITIES: ...`
+  `WHAT / WHY / IMPACT / DECAY: LOW|MEDIUM|HIGH — ... / VULNERABILITIES`
+WHAT = what the node does (good short detail); WHY = why it exists in this project;
+IMPACT must quote the node's `impact_pct` (~N% of code depends on this);
+VULNERABILITIES for code/folders = weaknesses in the node itself — if none visible,
+say "No direct vulnerabilities observed" plus what to watch for.
 Quality bar: written for someone contributing a change today — concrete
 inputs/outputs, side effects, error behaviour, dependent flows named. 1–3 dense
 sentences per section, plain text, no filler.
