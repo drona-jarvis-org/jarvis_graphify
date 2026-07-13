@@ -39,11 +39,19 @@ def attach_neighbor_context(result) -> None:
 
 _QUALITY_BAR = """\
 Quality bar (applies to every section):
-- Write for someone contributing a change TODAY: concrete inputs/outputs, side effects
-  (I/O, network, mutation), error behaviour, and invariants that must hold.
+- COMPLETENESS OVER BREVITY. Write as much as needed so an AI agent or a new
+  contributor NEVER has to open the source to answer questions about this node —
+  each section must fully substitute for reading the code. No artificial length cap.
+- WHAT must cover, concretely: every parameter/input and its meaning, the return
+  value/output, side effects (I/O, network, state mutation, files touched), error
+  and edge-case behaviour, and the algorithm step-by-step in plain words.
+  For files: enumerate every contained entity and its role. For folders: describe
+  the role of each file/subfolder inside.
+- WHY must explain the design intent: which feature/flow needs this, why it lives
+  here rather than elsewhere, and what would be worse without it.
 - Reference the connected entities BY NAME (callers, callees, containing class/file)
-  so a reader can navigate the graph without opening source files.
-- 1–3 information-dense sentences per section. No filler like "this is important"."""
+  so a reader can navigate the graph without source files.
+- Dense technical prose — no filler, no repetition, no "this is important"."""
 
 _PROMPTS: dict[str, str] = {
     "function": """\

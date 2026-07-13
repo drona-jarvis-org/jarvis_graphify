@@ -31,7 +31,7 @@ _CLI_NAMES = {
     "codex":  "codex",
 }
 
-_BATCH_NODES = int(os.environ.get("JARVIS_GRAPHIFY_CLI_BATCH", "15"))
+_BATCH_NODES = int(os.environ.get("JARVIS_GRAPHIFY_CLI_BATCH", "8"))  # smaller batches → room for detailed sections
 _BATCH_CHARS = 12_000          # cap payload size per invocation
 _CLI_TIMEOUT = 600             # seconds per batch
 
@@ -63,9 +63,13 @@ Output contract — follow exactly:
   "WHAT: ...\\nWHY: ...\\nIMPACT: ...\\nDECAY: LOW|MEDIUM|HIGH — ...\\nVULNERABILITIES: ..."
 - IMPACT must state the blast radius using the entity's measured impact_pct field
   ("~N% of code entities depend on this") and flag security concerns in the node itself.
-- Quality bar: concrete inputs/outputs, side effects (I/O, network, mutation),
-  error behaviour, and reference the connected entities BY NAME (see each
-  entity's called_by / calls fields). 1–3 dense sentences per section, no filler.
+- COMPLETENESS OVER BREVITY: write as much as needed so an agent NEVER has to
+  open the source for this node — each section must fully substitute for reading
+  the code. WHAT covers every parameter, return value, side effects (I/O, network,
+  mutation), error/edge-case behaviour, and the algorithm in plain words; for files
+  enumerate every contained entity and its role; for folders describe each
+  file/subfolder inside. Reference connected entities BY NAME (see called_by /
+  calls fields). Dense technical prose, no filler — but NO artificial length cap.
 - VULNERABILITIES: NEVER answer only "not known"/"none". Name specific CVEs when
   you recall them; otherwise say so AND describe the inherent risk classes for
   this library type, what to audit in this usage, and end with "Verify the

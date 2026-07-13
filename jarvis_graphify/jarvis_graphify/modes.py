@@ -85,9 +85,13 @@ WHAT = what the node does (good short detail); WHY = why it exists in this proje
 IMPACT must quote the node's `impact_pct` (~N% of code depends on this);
 VULNERABILITIES for code/folders = weaknesses in the node itself — if none visible,
 say "No direct vulnerabilities observed" plus what to watch for.
-Quality bar: written for someone contributing a change today — concrete
-inputs/outputs, side effects, error behaviour, dependent flows named. 1–3 dense
-sentences per section, plain text, no filler.
+Quality bar — COMPLETENESS OVER BREVITY: each section must be detailed enough
+that an AI agent or a new contributor NEVER has to open the source file for this
+node — the summary fully substitutes for reading the code. WHAT covers every
+parameter, return/output, side effects (I/O, network, state), error and edge-case
+behaviour, and the algorithm in plain words; for files enumerate every contained
+entity and its role; for folders describe each file/subfolder inside. Dense
+technical prose, plain text, no filler — but NO artificial length cap.
 VULNERABILITIES must NEVER be just "not known"/"none": name specific CVEs when you
 know them, otherwise state that AND give the inherent risk classes for the library
 type, what to audit in this project's usage, ending with "Verify the pinned
