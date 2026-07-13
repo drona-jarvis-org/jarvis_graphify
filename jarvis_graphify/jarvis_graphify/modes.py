@@ -227,22 +227,62 @@ def confirm_ai_mode(mode: str, assume_yes: bool = False) -> bool:
     return answer in ("y", "yes")
 
 
-def install_mode(root: Path, mode: str, force: bool = False) -> list[Path]:
-    """Install the chosen mode into the project. Returns the files written.
-    Always ensures jarvis-graphify-in/settings.json exists and records the mode."""
+def install_mode(root: Path, mode: str, force: bool = False,
+                 global_scope: bool = False) -> list[Path]:
+    """Install the chosen mode. Returns the files written.
+
+    Project scope: settings + skill/rule/workflow inside the project.
+    Global scope (--global, offered by the installer): settings at
+    ~/.jarvis-graphify/settings.json so EVERY project uses this mode;
+    claude skill goes to ~/.claude/skills (user-level, all projects),
+    codex workflow to ~/.codex/AGENTS.md; cursor has no global rules file —
+    the project rule is auto-created on the first scan of each project."""
     if mode not in MODES:
         raise ValueError(f"Unknown mode: {mode!r}. Choose from: {', '.join(MODES)}")
 
     written: list[Path] = []
     try:
-        written.append(create_settings(root, force=force, mode=mode))
+        written.append(create_settings(root, force=force, mode=mode,
+                                       global_scope=global_scope))
     except FileExistsError:
-        set_settings_mode(root, mode)
+        set_settings_mode(root, mode, global_scope=global_scope)
 
     if mode == "claude":
-        written += _install_claude(root)
+        written += _install_claude(Path.home() if global_scope else root)
     elif mode == "cursor":
-        written += _install_cursor(root)
+        if global_scope:
+            print("  note: Cursor rules are per-project — they will be created "
+                  "automatically on the first scan of each project.")
+        else:
+            written += _install_cursor(root)
     elif mode == "codex":
-        written += _install_codex(root)
+        if global_scope:
+            codex_home = Path.home() / ".codex"
+            codex_home.mkdir(parents=True, exist_ok=True)
+            written += _install_codex(codex_home)
+        else:
+            written += _install_codex(root)
     return written
+
+
+def ensure_mode_assets(root: Path, mode: str) -> list[Path]:
+    """Create the mode's per-project assets if missing (used at scan time so a
+    globally-configured mode works in any project without running configure)."""
+    if mode == "claude":
+        for base in (Path.home(), root):
+            if (base / ".claude" / "skills" / "jarvis-graphify-scan" / "SKILL.md").exists():
+                return []
+        return _install_claude(root)
+    if mode == "cursor":
+        if (root / ".cursor" / "rules" / "jarvis-graphify-scan.mdc").exists():
+            return []
+        return _install_cursor(root)
+    if mode == "codex":
+        for p in (Path.home() / ".codex" / "AGENTS.md", root / "AGENTS.md"):
+            try:
+                if p.exists() and _CODEX_START in p.read_text(encoding="utf-8"):
+                    return []
+            except Exception:
+                pass
+        return _install_codex(root)
+    return []

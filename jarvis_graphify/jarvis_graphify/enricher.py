@@ -2,6 +2,8 @@
 from __future__ import annotations
 import fnmatch
 import sys
+import time
+from collections import Counter
 from .llm import call_llm
 from .scanner import CodeNode, NodeKind, _CODE_EXTENSIONS
 
@@ -292,10 +294,42 @@ def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False,
         if verbose:
             print(f"  [{idx}/{total}] enriching {node.kind}: {node.label}", file=sys.stderr)
 
-        try:
-            node.summary = call_llm(config, prompt, _SYSTEM)
-        except Exception as exc:
+        last_exc: Exception | None = None
+        for attempt in range(3):
+            try:
+                node.summary = call_llm(config, prompt, _SYSTEM)
+                node.enrich_error = ""
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                if attempt < 2:
+                    # transient hiccups (429/5xx/timeouts) usually recover on retry
+                    wait = 3 * (attempt + 1) + (10 if "429" in str(exc) else 0)
+                    if verbose:
+                        print(f"    ~ retry {attempt + 1} for {node.label} in {wait}s: "
+                              f"{str(exc)[:120]}", file=sys.stderr)
+                    time.sleep(wait)
+        if last_exc is not None:
             node.summary = ""
-            node.enrich_error = str(exc)          # stored separately, not polluting summary
+            node.enrich_error = str(last_exc)     # stored separately, not polluting summary
             if verbose:
-                print(f"    ⚠ enrichment failed for {node.label}: {exc}", file=sys.stderr)
+                print(f"    ⚠ enrichment failed for {node.label}: {last_exc}", file=sys.stderr)
+        if not verbose and idx % 20 == 0:
+            n_fail = sum(1 for x in nodes if getattr(x, "enrich_error", ""))
+            print(f"    …{idx}/{total} processed" + (f" · {n_fail} failed so far" if n_fail else ""),
+                  flush=True)
+    _report_failures(nodes)
+
+
+def _report_failures(nodes) -> None:
+    """After bulk enrichment, print WHY nodes failed (top reasons) so users
+    don't have to dig through graph.json."""
+    errs = [n.enrich_error for n in nodes if getattr(n, "enrich_error", "")]
+    if not errs:
+        return
+    print(f"  ⚠ {len(errs)} node(s) failed after 3 attempts — top reasons:", file=sys.stderr)
+    for msg, cnt in Counter(e[:140] for e in errs).most_common(3):
+        print(f"    {cnt} × {msg}", file=sys.stderr)
+    print("    Fix the backend (jarvis-graphify configure) or raise llm.<backend>.timeout / "
+          "max_tokens in settings.json, then re-run:  jarvis-graphify update", file=sys.stderr)

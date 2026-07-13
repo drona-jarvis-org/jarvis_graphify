@@ -11,6 +11,17 @@ _SETTINGS_FILE = "settings.json"
 _LEGACY_DIRS   = [".claude", ".cursor", ".codex"]
 _LEGACY_FILE   = "cursor_gate_config.json"
 
+# Machine-wide config — written by `jarvis-graphify configure --global`
+# (the installer offers this). Any project without its own settings uses it.
+GLOBAL_SETTINGS = Path.home() / ".jarvis-graphify" / "settings.json"
+
+
+def _read_json(p: Path) -> dict | None:
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except Exception:
+        return None
+
 
 def load_gate_config(start: Path | None = None) -> dict:
     """Search up from start for jarvis-graphify-in/settings.json.
@@ -39,9 +50,15 @@ def load_gate_config(start: Path | None = None) -> dict:
         if p.exists():
             return json.loads(p.read_text(encoding="utf-8"))
 
+    # ── 3. Global fallback: ~/.jarvis-graphify/settings.json ──────────────
+    if GLOBAL_SETTINGS.exists():
+        raw = _read_json(GLOBAL_SETTINGS)
+        if raw is not None:
+            return raw.get("llm", raw)
+
     raise FileNotFoundError(
-        "No LLM config found. Run:  jarvis-graphify setup\n"
-        f"This creates '{_SETTINGS_DIR}/{_SETTINGS_FILE}' in the current directory."
+        "No LLM config found. Run:  jarvis-graphify configure           (this project)\n"
+        "                or:  jarvis-graphify configure --global  (all projects)"
     )
 
 
@@ -56,6 +73,9 @@ def load_settings_mode(start: Path | None = None) -> str:
                 return json.loads(p.read_text(encoding="utf-8")).get("mode", "custom_intelligence")
             except Exception:
                 return "custom_intelligence"
+    if GLOBAL_SETTINGS.exists():
+        raw = _read_json(GLOBAL_SETTINGS) or {}
+        return raw.get("mode", "custom_intelligence")
     return "custom_intelligence"
 
 
@@ -70,17 +90,21 @@ def load_exclusions(start: Path | None = None) -> dict:
                 return raw.get("exclude", {})
             except Exception:
                 return {}
+    if GLOBAL_SETTINGS.exists():
+        raw = _read_json(GLOBAL_SETTINGS) or {}
+        return raw.get("exclude", {})
     return {}
 
 
 def update_llm_settings(target_dir: Path, backend: str,
                         url: str | None = None, api_key: str | None = None,
-                        model: str | None = None) -> Path:
+                        model: str | None = None,
+                        global_scope: bool = False) -> Path:
     """Set the active LLM backend + its connection details in settings.json.
     Creates the settings file first if it doesn't exist."""
-    settings_path = target_dir / _SETTINGS_DIR / _SETTINGS_FILE
+    settings_path = settings_path_for(target_dir, global_scope)
     if not settings_path.exists():
-        create_settings(target_dir)
+        create_settings(target_dir, global_scope=global_scope)
     raw = json.loads(settings_path.read_text(encoding="utf-8"))
 
     llm = raw.setdefault("llm", {})
@@ -98,9 +122,17 @@ def update_llm_settings(target_dir: Path, backend: str,
     return settings_path
 
 
-def set_settings_mode(target_dir: Path, mode: str) -> Path | None:
+def settings_path_for(target_dir: Path | None, global_scope: bool) -> Path:
+    """Project settings live in <dir>/jarvis-graphify-in/settings.json;
+    global settings in ~/.jarvis-graphify/settings.json."""
+    if global_scope:
+        return GLOBAL_SETTINGS
+    return (target_dir or Path.cwd()) / _SETTINGS_DIR / _SETTINGS_FILE
+
+
+def set_settings_mode(target_dir: Path, mode: str, global_scope: bool = False) -> Path | None:
     """Record the chosen scan mode in an existing settings.json (no-op if missing)."""
-    settings_path = target_dir / _SETTINGS_DIR / _SETTINGS_FILE
+    settings_path = settings_path_for(target_dir, global_scope)
     if not settings_path.exists():
         return None
     try:
@@ -113,18 +145,18 @@ def set_settings_mode(target_dir: Path, mode: str) -> Path | None:
 
 
 def create_settings(target_dir: Path, force: bool = False,
-                    mode: str = "custom_intelligence") -> Path:
+                    mode: str = "custom_intelligence",
+                    global_scope: bool = False) -> Path:
     """Create jarvis-graphify-in/settings.json with a template config.
 
     Returns the path of the created file.
     Raises FileExistsError if it already exists and force=False.
     """
-    settings_dir = target_dir / _SETTINGS_DIR
-    settings_path = settings_dir / _SETTINGS_FILE
+    settings_path = settings_path_for(target_dir, global_scope)
     if settings_path.exists() and not force:
         raise FileExistsError(settings_path)
 
-    settings_dir.mkdir(parents=True, exist_ok=True)
+    settings_path.parent.mkdir(parents=True, exist_ok=True)
     template = {
         "_readme": (
             "jarvis-graphify LLM config. Set 'backend' to 'ollama', 'litellm', or 'bedrock'.\n"

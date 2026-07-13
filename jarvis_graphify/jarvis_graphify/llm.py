@@ -103,7 +103,7 @@ def _call_ollama(cfg: dict, prompt: str, system: str) -> str:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=120, context=ssl_ctx) as resp:
+        with urllib.request.urlopen(req, timeout=int(cfg.get("timeout", 300)), context=ssl_ctx) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -153,7 +153,10 @@ def _call_litellm(cfg: dict, prompt: str, system: str) -> str:
         messages.append({"role": "system", "content": system})
     messages.append({"role": "user", "content": prompt})
 
-    payload = json.dumps({"model": model, "messages": messages, "max_tokens": 1024}).encode()
+    # generous output budget — reasoning models (gpt-oss, o-series, R1) burn tokens
+    # on hidden reasoning BEFORE the visible answer; a small cap returns empty content
+    payload = json.dumps({"model": model, "messages": messages,
+                          "max_tokens": int(cfg.get("max_tokens", 8192))}).encode()
     headers: dict[str, str] = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
@@ -161,7 +164,7 @@ def _call_litellm(cfg: dict, prompt: str, system: str) -> str:
     url = f"{base_url}/chat/completions" if base_url else "https://api.openai.com/v1/chat/completions"
     req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=120, context=ssl_ctx) as resp:
+        with urllib.request.urlopen(req, timeout=int(cfg.get("timeout", 300)), context=ssl_ctx) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
         body = exc.read().decode(errors="replace")
@@ -172,7 +175,14 @@ def _call_litellm(cfg: dict, prompt: str, system: str) -> str:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise RuntimeError(f"LLM returned non-JSON: {raw[:200].decode(errors='replace')}") from exc
-    return data["choices"][0]["message"]["content"].strip()
+    choice = (data.get("choices") or [{}])[0]
+    msg = choice.get("message") or {}
+    content = (msg.get("content") or msg.get("reasoning_content")
+               or choice.get("text") or "")
+    content = content.strip()
+    if not content:
+        raise RuntimeError(f"empty completion from server: {str(data)[:200]}")
+    return content
 
 
 # ── AWS Bedrock ───────────────────────────────────────────────────────────────

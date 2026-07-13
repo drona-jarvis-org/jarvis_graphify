@@ -89,7 +89,7 @@ def _fail_non_interactive(missing: list[str]) -> int:
 def run_configure(root: Path, mode: str | None = None, backend: str | None = None,
                   url: str | None = None, key: str | None = None,
                   model: str | None = None, assume_yes: bool = False,
-                  force: bool = False) -> int:
+                  force: bool = False, global_scope: bool = False) -> int:
     """The full configure flow (interactive where values are missing)."""
     tty = sys.stdin.isatty()
 
@@ -111,7 +111,7 @@ def run_configure(root: Path, mode: str | None = None, backend: str | None = Non
             print("Aborted — no files written.")
             return 1
         try:
-            written = install_mode(root, mode, force=force)
+            written = install_mode(root, mode, force=force, global_scope=global_scope)
         except FileExistsError as exc:
             print(f"Config already exists: {exc}")
             print("Use --force to overwrite.")
@@ -159,15 +159,19 @@ def run_configure(root: Path, mode: str | None = None, backend: str | None = Non
         model = _ask("model", default=default_model)
 
     try:
-        create_settings(root, force=force, mode="custom_intelligence")
+        create_settings(root, force=force, mode="custom_intelligence",
+                        global_scope=global_scope)
     except FileExistsError:
-        set_settings_mode(root, "custom_intelligence")
+        set_settings_mode(root, "custom_intelligence", global_scope=global_scope)
 
-    settings_path = update_llm_settings(root, backend, url=url, api_key=key, model=model)
+    settings_path = update_llm_settings(root, backend, url=url, api_key=key,
+                                        model=model, global_scope=global_scope)
 
     print(f"\n✓ Mode    : custom_intelligence")
     print(f"✓ Backend : {backend}")
-    print(f"✓ Saved   : {settings_path}")
+    print(f"✓ Saved   : {settings_path}"
+          + ("   (GLOBAL — applies to every project without its own config)"
+             if global_scope else ""))
 
     if backend == "jarvis_server":
         p = save_server_config(url, key)

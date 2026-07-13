@@ -25,7 +25,7 @@ from .metadata import (
 from .server import (
     save_server_config, load_server_config, clear_server_config, config_path, push_scan,
 )
-from .modes import MODES
+from .modes import MODES, ensure_mode_assets
 from .configure import BACKENDS, run_configure
 
 OUT_DIR = "jarvis-graphify-out"
@@ -51,6 +51,7 @@ def _cmd_configure(args) -> int:
         model=getattr(args, "model_name", None),
         assume_yes=getattr(args, "yes", False),
         force=getattr(args, "force", False),
+        global_scope=getattr(args, "global_scope", False),
     )
 
 
@@ -82,6 +83,22 @@ def _cmd_integrate(args) -> int:
     return 0
 
 
+def _ensure_mode_assets(root: Path) -> None:
+    """Globally-configured AI modes work in ANY project: create the project's
+    skill/rule/workflow on first scan if it's missing."""
+    mode = load_settings_mode(root)
+    if mode in ("claude", "cursor", "codex"):
+        try:
+            for p in ensure_mode_assets(root, mode):
+                try:
+                    rel = p.relative_to(root)
+                except ValueError:
+                    rel = p
+                print(f"  ✓ installed {mode}-mode asset → {rel}")
+        except Exception as exc:
+            print(f"  ⚠ mode asset install skipped: {exc}", file=sys.stderr)
+
+
 def _run_auto_integrate(root: Path, args) -> None:
     """Auto-inject always-apply rules at the end of every scan / update / render.
 
@@ -89,6 +106,7 @@ def _run_auto_integrate(root: Path, args) -> None:
     With --no-integrate: existing rules are left untouched, but MISSING ones are
     still created — a completed scan must always leave the AI tools wired to
     read the knowledge graph first."""
+    _ensure_mode_assets(root)
     if getattr(args, "no_integrate", False):
         try:
             created = ensure_integrations(root)
@@ -538,6 +556,9 @@ def main(argv: list[str] | None = None) -> int:
         p_cfg.add_argument("--yes", action="store_true",
                            help="Accept the sensitive-data caution for claude/cursor/codex modes")
         p_cfg.add_argument("--force", action="store_true", help="Overwrite existing config")
+        p_cfg.add_argument("--global", dest="global_scope", action="store_true",
+                           help="Configure machine-wide (~/.jarvis-graphify/settings.json) — "
+                                "applies to every project that has no local config")
 
     # ── scan (default) ───────────────────────────────────────────────────────
     p_scan = sub.add_parser("scan", help="Scan and analyse a codebase (default command)")
