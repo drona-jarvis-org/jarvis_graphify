@@ -714,6 +714,18 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 - **▶ Start-here pointers**: project and folder nodes tell you where to begin traversing (first ⭐ entry point in their subtree)
 - Folder/package nodes get auto-summaries (contents + starting point), shown as one-line snippets with ellipsis on connection cards and tree tooltips
 
+**Brain/hands code gateway + drift detection (custom_intelligence)**
+- `assess_plan(intent, steps)` (MCP) / `jarvis-graphify assess` — drift check before coding:
+  graph signals (unknown targets, blast radius) + a short LLM verdict; catches plans that
+  diverge from the request before a token is spent
+- `draft_code(plan, targets)` (MCP) / `jarvis-graphify draft` — delegate output-heavy code
+  generation to the configured custom model (jarvis_server/litellm/ollama), grounded with real
+  signatures and verified against the graph; hallucinated symbols are rejected and cheaply
+  delta-retried (brain plans, cheap model types, graph verifies — token-saving model cascade)
+- Input optimization: generation gets the smallest grounded slice (real signatures), never whole files
+- Generation logging (jarvis_server mode only): every generation → generation_log.jsonl +
+  generation_log.html (tokens, machine user, IP, copilot, verification) and pushed to the Jarvis server
+
 **MCP server + semantic search (query the graph, don't grep it)**
 - `jarvis-graphify serve-mcp` — MCP server exposing the graph as structured tools
   (`find_symbol`, `who_calls`, `calls`, `impact_of`, `flow_from`, `node_detail`,

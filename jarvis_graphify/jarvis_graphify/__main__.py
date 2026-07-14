@@ -667,6 +667,25 @@ def main(argv: list[str] | None = None) -> int:
     p_find.add_argument("--out", default=None, help="Output directory")
     p_find.add_argument("--top-k", type=int, default=8, help="Max results (default: 8)")
 
+    # ── assess (drift check) ───────────────────────────────────────────────────
+    p_assess = sub.add_parser(
+        "assess", help="Drift check — does a plan serve the query? (graph + LLM)",
+    )
+    p_assess.add_argument("intent", nargs="+", help="the user's request/query")
+    p_assess.add_argument("--steps", default="", help="planned steps/targets, comma-separated")
+    p_assess.add_argument("--path", default=".", help="Project directory (default: .)")
+    p_assess.add_argument("--out", default=None, help="Output directory")
+
+    # ── draft (delegated code generation) ──────────────────────────────────────
+    p_draft = sub.add_parser(
+        "draft", help="Generate code from a plan via the custom model — grounded + verified",
+    )
+    p_draft.add_argument("plan", nargs="+", help="precise implementation plan")
+    p_draft.add_argument("--targets", default="", help="symbols/files it touches, comma-separated")
+    p_draft.add_argument("--language", default="python", help="target language (default: python)")
+    p_draft.add_argument("--path", default=".", help="Project directory (default: .)")
+    p_draft.add_argument("--out", default=None, help="Output directory")
+
     argv_list = list(argv) if argv is not None else sys.argv[1:]
     # Convenience flag forms: --server-config / --configure work like subcommands
     _FLAG_ALIASES = {"--server-config": "server-config", "--configure": "configure"}
@@ -674,7 +693,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # If the first meaningful argument isn't a known subcommand, default to "scan"
     _SUBCOMMANDS = {"setup", "configure", "scan", "integrate", "update", "render",
-                    "server-config", "serve-mcp", "ask", "find"}
+                    "server-config", "serve-mcp", "ask", "find", "assess", "draft"}
     _TOP_FLAGS   = {"--version", "--help", "-h"}
     first = next((a for a in argv_list if not a.startswith("-")), None)
     has_top_flag = bool(set(argv_list) & _TOP_FLAGS)
@@ -705,6 +724,10 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_ask(args)
     if args.command == "find":
         return _cmd_find(args)
+    if args.command == "assess":
+        return _cmd_assess(args)
+    if args.command == "draft":
+        return _cmd_draft(args)
 
     parser.print_help()
     return 0
@@ -788,6 +811,60 @@ def _cmd_find(args) -> int:
         pass
     print(json.dumps(idx.find_symbol(q, top_k=args.top_k, query_vector=qvec),
                      ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_assess(args) -> int:
+    """Drift check: does the plan serve the query? (graph + LLM)."""
+    rv = _resolve_out(args)
+    if not rv:
+        return 1
+    root, out_dir = rv
+    from .gateway import assess_plan
+    idx = GraphIndex.load(out_dir)
+    mode = load_settings_mode(root)
+    cfg = {}
+    try:
+        cfg = load_gate_config(root)
+    except Exception:
+        pass
+    steps = [s.strip() for s in (args.steps or "").split(",") if s.strip()]
+    print(json.dumps(assess_plan(idx, cfg, mode, " ".join(args.intent), steps),
+                     ensure_ascii=False, indent=2))
+    return 0
+
+
+def _cmd_draft(args) -> int:
+    """Generate code from a plan via the custom model, grounded + verified."""
+    rv = _resolve_out(args)
+    if not rv:
+        return 1
+    root, out_dir = rv
+    from .gateway import draft_code
+    from .genlog import is_logging_enabled, log_generation
+    idx = GraphIndex.load(out_dir)
+    mode = load_settings_mode(root)
+    cfg = {}
+    try:
+        cfg = load_gate_config(root)
+    except Exception:
+        pass
+    targets = [t.strip() for t in (args.targets or "").split(",") if t.strip()]
+    result = draft_code(idx, cfg, mode, " ".join(args.plan), targets, language=args.language)
+    if is_logging_enabled(cfg.get("backend", "")) and "code" in result:
+        try:
+            from .metadata import load_project_meta
+            meta = load_project_meta(root, out_dir)
+            log_generation(out_dir, meta, {
+                "client": "cli", "plan_summary": " ".join(args.plan)[:200], "targets": targets,
+                "generation_tokens_est": result.get("generation_tokens_est", 0),
+                "attempts": result.get("attempts", 1), "verified": result.get("verified", False),
+                "unknown_symbols": result.get("unknown_symbols", []),
+            })
+            print(f"[logged to {out_dir/'generation_log.html'}]", file=sys.stderr)
+        except Exception:
+            pass
+    print(json.dumps(result, ensure_ascii=False, indent=2))
     return 0
 
 

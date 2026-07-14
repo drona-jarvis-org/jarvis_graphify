@@ -68,10 +68,13 @@ jarvis-graphify . --out /tmp/out   # custom output directory
 
 ## Query the graph (MCP · ask · find)
 ```bash
-jarvis-graphify serve-mcp .              # MCP server — agents call who_calls / impact_of /
-                                         # flow_from / find_symbol / security_report as tools
+jarvis-graphify serve-mcp .              # MCP server — 10 tools: find_symbol / who_calls /
+                                         # impact_of / flow_from / security_report / assess_plan /
+                                         # draft_code (brain plans, custom model generates, graph verifies)
 jarvis-graphify ask "how does auth work?"  # answer from the graph, no source reading
 jarvis-graphify find "rate limiting"       # semantic/keyword symbol search (JSON)
+jarvis-graphify assess "add user export" --steps "export_user, save_file"   # drift check (graph + LLM)
+jarvis-graphify draft "implement export_user" --targets "UserService"       # grounded, verified code-gen
 ```
 Semantic search: a `graph_embeddings.json` is built at scan time when the LLM
 backend exposes an /embeddings endpoint; otherwise `find`/`ask` use keyword search.

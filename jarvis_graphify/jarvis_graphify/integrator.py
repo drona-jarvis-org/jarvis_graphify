@@ -116,10 +116,17 @@ reading files — each returns an exact, ~200-token answer:
 - `flow_from(entry)` — execution path entry → exit
 - `node_detail(symbol)` — full WHAT/WHY/IMPACT/VULNERABILITIES + connections
 - `security_report()` / `lib_risk(name)` — secrets and vulnerable dependencies
+- `assess_plan(intent, steps)` — BEFORE you write code, check your plan doesn't
+  drift from the request (flags unknown targets + oversized blast radius)
+- `draft_code(plan, targets)` — delegate output-heavy/mechanical code generation
+  to the configured custom model; it is grounded with real signatures and verified
+  against the graph (hallucinated symbols rejected + auto-retried). Keep hard
+  reasoning in your own model; hand off the bulk typing to save output tokens.
 
 Start it with:  `jarvis-graphify serve-mcp .`  (register in your MCP config).
 Route by question type: trivial text lookups → grep source; impact / architecture
-/ flow / security / onboarding → the graph or these tools.
+/ flow / security / onboarding → the graph or these tools. Before implementing:
+`assess_plan` → then either write it yourself or `draft_code` the mechanical parts.
 
 ---
 
