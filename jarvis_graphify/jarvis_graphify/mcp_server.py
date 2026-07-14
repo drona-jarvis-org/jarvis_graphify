@@ -18,7 +18,7 @@ from .query import GraphIndex
 from .config import load_gate_config, load_settings_mode
 from .embeddings import embed_text
 from .gateway import assess_plan, draft_code
-from .genlog import is_logging_enabled, log_generation
+from .genlog import is_logging_enabled, log_generation, log_utilization
 from .metadata import load_project_meta
 
 PROTOCOL_VERSION = "2024-11-05"
@@ -80,6 +80,30 @@ class _Server:
             except Exception:
                 self.llm_cfg = {}
         return self.index
+
+    def _log_util(self, name: str, args: dict, result: dict) -> None:
+        """Log this tool call to the Jarvis server (utilization audit) when a
+        server target is configured. draft_code already logs its own generation
+        record, so skip it here to avoid double-counting."""
+        if name == "draft_code":
+            return
+        backend = (self.llm_cfg or {}).get("backend", "")
+        if not is_logging_enabled(backend):
+            return
+        try:
+            meta = load_project_meta(self.root, self.out_dir)
+            n_matches = len(result.get("matches", [])) if isinstance(result, dict) else 0
+            log_utilization(self.out_dir, meta, {
+                "kind": "query",
+                "tool": name,
+                "query": args.get("query") or args.get("symbol") or args.get("entry")
+                         or args.get("name") or args.get("intent") or "",
+                "client": args.get("_client", "mcp"),
+                "result_count": n_matches,
+                "error": bool(isinstance(result, dict) and result.get("error")),
+            })
+        except Exception:
+            pass
 
     @staticmethod
     def _split(v) -> list[str]:
@@ -152,7 +176,9 @@ class _Server:
             if name not in _TOOLS:
                 return _err(mid, -32602, f"unknown tool {name!r}")
             try:
-                result = self.dispatch(name, params.get("arguments", {}))
+                args = params.get("arguments", {})
+                result = self.dispatch(name, args)
+                self._log_util(name, args, result)   # utilization audit → Jarvis server
                 return _ok(mid, {"content": [
                     {"type": "text", "text": json.dumps(result, ensure_ascii=False, indent=1)}]})
             except Exception as exc:

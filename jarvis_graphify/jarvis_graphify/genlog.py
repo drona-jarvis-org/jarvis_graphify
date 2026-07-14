@@ -22,7 +22,43 @@ LOG_HTML = "generation_log.html"
 
 
 def is_logging_enabled(backend: str) -> bool:
-    return backend == "jarvis_server"
+    """Log to the Jarvis server when EITHER the backend is jarvis_server, OR a
+    Jarvis server push target is configured (server-config). Both mean there is
+    a Jarvis server to send audit records to — covers users on the litellm
+    backend pointed at their Jarvis-hosted model who also set server-config."""
+    if backend == "jarvis_server":
+        return True
+    return load_server_config() is not None
+
+
+LOG_UTIL_JSONL = "utilization_log.jsonl"
+
+
+def log_utilization(out_dir: Path, project_meta: dict, event: dict) -> None:
+    """Record a graph QUERY / tool call (find_symbol, who_calls, impact_of, …)
+    so utilization is visible on the Jarvis server, not just generations.
+    Append-only + pushed; best-effort, never raises."""
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "logged_at": _now(),
+            "machine_user": _machine_user(),
+            "machine_ip": _machine_ip(),
+            "project_name": project_meta.get("project_name", ""),
+            "project_uuid": project_meta.get("project_uuid", ""),
+            **event,
+        }
+        with (out_dir / LOG_UTIL_JSONL).open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        cfg = load_server_config()
+        if cfg:
+            payload = json.dumps({"project_uuid": entry["project_uuid"],
+                                  "utilization": entry}, ensure_ascii=False).encode()
+            _request(cfg, "POST",
+                     f"/api/v1/projects/{entry['project_uuid'] or 'unknown'}/utilization",
+                     payload, "application/json")
+    except Exception:
+        pass
 
 
 def log_generation(out_dir: Path, project_meta: dict, entry_extra: dict) -> dict:

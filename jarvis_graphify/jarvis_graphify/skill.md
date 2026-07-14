@@ -76,6 +76,13 @@ jarvis-graphify find "rate limiting"       # semantic/keyword symbol search (JSO
 jarvis-graphify assess "add user export" --steps "export_user, save_file"   # drift check (graph + LLM)
 jarvis-graphify draft "implement export_user" --targets "UserService"       # grounded, verified code-gen
 ```
+The MCP server is **auto-registered** for Claude Code (`.mcp.json`), Cursor
+(`.cursor/mcp.json`) and VS Code (`.vscode/mcp.json`) on every scan/integrate, so
+agents connect the graph tools automatically. Query utilization (every tool call:
+tool, query, machine user, IP, client) is logged to `utilization_log.jsonl` and
+pushed to the Jarvis server whenever a server target is configured (server-config
+set, or the jarvis_server backend).
+
 Semantic search: a `graph_embeddings.json` is built at scan time when the LLM
 backend exposes an /embeddings endpoint; otherwise `find`/`ask` use keyword search.
 

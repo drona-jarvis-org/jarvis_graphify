@@ -419,7 +419,48 @@ def ensure_integrations(project_root: Path) -> list[tuple[str, Path]]:
     if not has_codex:
         created.append(("codex", integrate_codex(project_root)))
 
+    # MCP registration — create any missing client config so agents can call tools
+    for label, cfg_path in (("claude-mcp", project_root / ".mcp.json"),
+                            ("cursor-mcp", project_root / ".cursor" / "mcp.json"),
+                            ("vscode-mcp", project_root / ".vscode" / "mcp.json")):
+        if not cfg_path.exists():
+            key = "servers" if label == "vscode-mcp" else "mcpServers"
+            created.append((label, _merge_mcp(cfg_path, key)))
+
     return created
+
+
+# ── MCP server registration ────────────────────────────────────────────────
+
+def _mcp_server_entry() -> dict:
+    """The MCP server spec pointing at this installed CLI."""
+    return {"command": "jarvis-graphify", "args": ["serve-mcp", "."]}
+
+
+def _merge_mcp(path: Path, root_key: str) -> Path:
+    """Add/refresh the jarvis-graphify MCP server in a client config file,
+    preserving any other servers the user already registered."""
+    data = {}
+    if path.exists():
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception:
+            data = {}
+    servers = data.setdefault(root_key, {})
+    servers["jarvis-graphify"] = _mcp_server_entry()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    return path
+
+
+def register_mcp(project_root: Path) -> list[tuple[str, Path]]:
+    """Register the MCP server so Claude Code, Cursor and VS Code auto-connect it.
+    Each client reads a different file; we write all three, merging non-destructively."""
+    return [
+        ("claude-mcp", _merge_mcp(project_root / ".mcp.json", "mcpServers")),
+        ("cursor-mcp", _merge_mcp(project_root / ".cursor" / "mcp.json", "mcpServers")),
+        ("vscode-mcp", _merge_mcp(project_root / ".vscode" / "mcp.json", "servers")),
+    ]
 
 
 def run_integrate(
@@ -430,7 +471,8 @@ def run_integrate(
 ) -> list[tuple[str, Path]]:
     """Run selected integrations and return list of (tool, path) tuples.
 
-    If none of cursor/claude/codex is True, all three are run (default behaviour).
+    If none of cursor/claude/codex is True, all three are run (default behaviour),
+    plus MCP-server registration so agents can call the graph tools directly.
     """
     do_all = not (cursor or claude or codex)
     results: list[tuple[str, Path]] = []
@@ -441,5 +483,7 @@ def run_integrate(
         results.append(("claude", integrate_claude(project_root)))
     if codex or do_all:
         results.append(("codex", integrate_codex(project_root)))
+    if do_all:
+        results.extend(register_mcp(project_root))
 
     return results
