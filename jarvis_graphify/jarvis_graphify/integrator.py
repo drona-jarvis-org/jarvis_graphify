@@ -105,6 +105,24 @@ Make your change. The graph told you precisely where to go.
 
 ---
 
+## ⚡ Best: query the graph as tools (MCP)
+
+If the jarvis-graphify MCP server is connected, prefer calling these tools over
+reading files — each returns an exact, ~200-token answer:
+
+- `find_symbol(query)` — meaning/keyword search → the right node
+- `who_calls(symbol)` / `calls(symbol)` — callers / callees
+- `impact_of(symbol)` — blast-radius %, dependents, sensitive reach (for "is it safe to change X?")
+- `flow_from(entry)` — execution path entry → exit
+- `node_detail(symbol)` — full WHAT/WHY/IMPACT/VULNERABILITIES + connections
+- `security_report()` / `lib_risk(name)` — secrets and vulnerable dependencies
+
+Start it with:  `jarvis-graphify serve-mcp .`  (register in your MCP config).
+Route by question type: trivial text lookups → grep source; impact / architecture
+/ flow / security / onboarding → the graph or these tools.
+
+---
+
 ## Graph outputs
 
 | File | Contents |

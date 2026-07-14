@@ -11,6 +11,9 @@ from .scanner import scan_directory
 from .enricher import enrich_nodes, preflight_llm, attach_neighbor_context
 from .cli_enricher import find_cli, enrich_nodes_via_cli
 from .lib_intel import enrich_libraries_online
+from .embeddings import build_embeddings, embed_text, EMB_FILE
+from .query import GraphIndex
+from . import mcp_server
 
 _CLI_HINTS = {"claude": "`claude` CLI", "cursor": "`cursor-agent` CLI", "codex": "`codex` CLI"}
 from .graph_builder import build_graph
@@ -173,8 +176,21 @@ def _finalise_outputs(root: Path, out_dir: Path, graph: dict, scan_type: str):
     md_path   = write_graph_understanding(graph, out_dir, project_path=str(root))
     fb_path   = write_feedback_md(out_dir, meta, entry)
 
-    hist_dir = snapshot_outputs(out_dir, entry["version_tag"],
-                                [json_path, html_path, md_path, fb_path])
+    # semantic index (best-effort; keyword search is the fallback)
+    emb_path = out_dir / EMB_FILE
+    try:
+        from .config import load_gate_config as _lgc
+        _cfg = _lgc(root)
+        n_vec = build_embeddings(graph.get("nodes", []), _cfg, out_dir)
+        if n_vec:
+            print(f"  embeddings             → {emb_path}  ({n_vec} vectors, semantic search on)")
+    except Exception:
+        pass
+
+    _snap = [json_path, html_path, md_path, fb_path]
+    if emb_path.exists():
+        _snap.append(emb_path)
+    hist_dir = snapshot_outputs(out_dir, entry["version_tag"], _snap)
 
     print(f"\n  version                → {entry['version_tag']}")
     print(f"  graph.json             → {json_path}")
@@ -626,13 +642,39 @@ def main(argv: list[str] | None = None) -> int:
         help="Update AGENTS.md only",
     )
 
+    # ── serve-mcp ────────────────────────────────────────────────────────────
+    p_mcp = sub.add_parser(
+        "serve-mcp",
+        help="Run the MCP server — lets AI agents query the graph as structured tools",
+    )
+    p_mcp.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
+    p_mcp.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
+
+    # ── ask ──────────────────────────────────────────────────────────────────
+    p_ask = sub.add_parser(
+        "ask", help="Answer a question from the graph — no source reading (semantic + structural)",
+    )
+    p_ask.add_argument("question", nargs="+", help='e.g. jarvis-graphify ask "how does auth work?"')
+    p_ask.add_argument("--path", default=".", help="Project directory (default: .)")
+    p_ask.add_argument("--out", default=None, help="Output directory")
+
+    # ── find ─────────────────────────────────────────────────────────────────
+    p_find = sub.add_parser(
+        "find", help="Semantic/keyword symbol search over the graph (prints JSON)",
+    )
+    p_find.add_argument("query", nargs="+", help="what to search for")
+    p_find.add_argument("--path", default=".", help="Project directory (default: .)")
+    p_find.add_argument("--out", default=None, help="Output directory")
+    p_find.add_argument("--top-k", type=int, default=8, help="Max results (default: 8)")
+
     argv_list = list(argv) if argv is not None else sys.argv[1:]
     # Convenience flag forms: --server-config / --configure work like subcommands
     _FLAG_ALIASES = {"--server-config": "server-config", "--configure": "configure"}
     argv_list = [_FLAG_ALIASES.get(a, a) for a in argv_list]
 
     # If the first meaningful argument isn't a known subcommand, default to "scan"
-    _SUBCOMMANDS = {"setup", "configure", "scan", "integrate", "update", "render", "server-config"}
+    _SUBCOMMANDS = {"setup", "configure", "scan", "integrate", "update", "render",
+                    "server-config", "serve-mcp", "ask", "find"}
     _TOP_FLAGS   = {"--version", "--help", "-h"}
     first = next((a for a in argv_list if not a.startswith("-")), None)
     has_top_flag = bool(set(argv_list) & _TOP_FLAGS)
@@ -657,8 +699,95 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_server_config(args)
     if args.command == "integrate":
         return _cmd_integrate(args)
+    if args.command == "serve-mcp":
+        return _cmd_serve_mcp(args)
+    if args.command == "ask":
+        return _cmd_ask(args)
+    if args.command == "find":
+        return _cmd_find(args)
 
     parser.print_help()
+    return 0
+
+
+def _resolve_out(args) -> tuple[Path, Path] | None:
+    root = Path(getattr(args, "path", ".") or ".").resolve()
+    out_dir = Path(args.out).resolve() if getattr(args, "out", None) else root / OUT_DIR
+    if not (out_dir / "graph.json").exists():
+        print(f"error: {out_dir/'graph.json'} not found — run a scan first:  jarvis-graphify .",
+              file=sys.stderr)
+        return None
+    return root, out_dir
+
+
+# ── serve-mcp ─────────────────────────────────────────────────────────────────
+
+def _cmd_serve_mcp(args) -> int:
+    """Run the MCP server so AI agents can query the graph as structured tools."""
+    rv = _resolve_out(args)
+    if not rv:
+        return 1
+    root, out_dir = rv
+    return mcp_server.serve(out_dir, root)
+
+
+# ── ask / find ────────────────────────────────────────────────────────────────
+
+def _cmd_ask(args) -> int:
+    """Answer a question from the graph (no source reading). Semantic find →
+    structural expand → compact JSON the agent/human can act on."""
+    rv = _resolve_out(args)
+    if not rv:
+        return 1
+    root, out_dir = rv
+    idx = GraphIndex.load(out_dir)
+    q = " ".join(args.question).strip()
+    if not q:
+        print("usage: jarvis-graphify ask \"how does auth work?\"", file=sys.stderr)
+        return 1
+
+    qvec = None
+    try:
+        qvec = embed_text(load_gate_config(root), q)
+    except Exception:
+        pass
+    hits = idx.find_symbol(q, top_k=5, query_vector=qvec)
+    matches = hits.get("matches", [])
+    print(f"jarvis-graphify ask · {hits.get('mode','keyword')} search")
+    print(f"  Q: {q}\n")
+    if not matches:
+        print("  No matching nodes. Try a scan first, or rephrase.")
+        return 0
+    for m in matches:
+        detail = idx.impact_of(m["id"]).get("matches", [{}])[0]
+        print(f"● {m['label']}  [{m['kind']}]  {m.get('file','')}:{m.get('line',0)}"
+              + (f"  · score {m['score']}" if m.get("score") is not None else ""))
+        if m.get("what"):
+            print(f"    {m['what']}")
+        if detail.get("impact_pct"):
+            print(f"    impact: ~{detail['impact_pct']}% of code depends on this"
+                  + (f" · reaches sensitive: {', '.join(detail['reaches_sensitive'])}"
+                     if detail.get("reaches_sensitive") else ""))
+        print()
+    print("  (structured form of these answers is available to agents via: jarvis-graphify serve-mcp)")
+    return 0
+
+
+def _cmd_find(args) -> int:
+    """Semantic/keyword symbol search — prints JSON (scriptable)."""
+    rv = _resolve_out(args)
+    if not rv:
+        return 1
+    root, out_dir = rv
+    idx = GraphIndex.load(out_dir)
+    q = " ".join(args.query).strip()
+    qvec = None
+    try:
+        qvec = embed_text(load_gate_config(root), q)
+    except Exception:
+        pass
+    print(json.dumps(idx.find_symbol(q, top_k=args.top_k, query_vector=qvec),
+                     ensure_ascii=False, indent=2))
     return 0
 
 

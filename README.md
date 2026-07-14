@@ -714,6 +714,16 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 - **▶ Start-here pointers**: project and folder nodes tell you where to begin traversing (first ⭐ entry point in their subtree)
 - Folder/package nodes get auto-summaries (contents + starting point), shown as one-line snippets with ellipsis on connection cards and tree tooltips
 
+**MCP server + semantic search (query the graph, don't grep it)**
+- `jarvis-graphify serve-mcp` — MCP server exposing the graph as structured tools
+  (`find_symbol`, `who_calls`, `calls`, `impact_of`, `flow_from`, `node_detail`,
+  `security_report`, `lib_risk`); agents get exact ~200-token answers instead of grepping
+- `jarvis-graphify ask "…"` — answer a question from the graph, no source reading
+- `jarvis-graphify find "…"` — semantic/keyword symbol search
+- Semantic index: `graph_embeddings.json` built at scan time when the backend exposes
+  an /embeddings endpoint (litellm/ollama/jarvis_server); keyword fallback otherwise
+- Injected AI rules now tell agents to prefer MCP tools and route by question type
+
 **Guided configure (`jarvis-graphify configure`, also runs at install time)**
 - Mode picked at install: `custom_intelligence` / `claude` / `cursor` / `codex`
 - `custom_intelligence` then asks for a backend: `jarvis_server` (url + key),

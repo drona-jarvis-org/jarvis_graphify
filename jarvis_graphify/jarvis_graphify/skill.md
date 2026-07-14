@@ -66,6 +66,16 @@ jarvis-graphify /path/to/project   # any absolute path
 jarvis-graphify . --out /tmp/out   # custom output directory
 ```
 
+## Query the graph (MCP · ask · find)
+```bash
+jarvis-graphify serve-mcp .              # MCP server — agents call who_calls / impact_of /
+                                         # flow_from / find_symbol / security_report as tools
+jarvis-graphify ask "how does auth work?"  # answer from the graph, no source reading
+jarvis-graphify find "rate limiting"       # semantic/keyword symbol search (JSON)
+```
+Semantic search: a `graph_embeddings.json` is built at scan time when the LLM
+backend exposes an /embeddings endpoint; otherwise `find`/`ask` use keyword search.
+
 ## Server push
 ```bash
 jarvis-graphify server-config --url https://jarvis.example.com --api-key <KEY>
