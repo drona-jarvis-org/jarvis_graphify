@@ -117,8 +117,8 @@ Start the MCP server with:  `jarvis-graphify serve-mcp .`  (auto-registered in
 
 | File | Contents |
 |------|---------|
-| `{out_dir}/graph_understanding.md` | Full prose report — **read first** |
-| `{out_dir}/graph.json` | Nodes + edges + entry points + traversal paths |
+| `{out_dir}/graph.json` | Nodes + edges + entry points + traversal paths — filter this, don't read whole |
+| `{out_dir}/graph_understanding.md` | Full prose report — reference only; can be multi-MB, NEVER read in full |
 | `{out_dir}/graph.html` | Interactive visual graph (open in browser) |
 
 Regenerate after code changes:
