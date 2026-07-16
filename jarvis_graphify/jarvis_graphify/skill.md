@@ -73,6 +73,8 @@ jarvis-graphify serve-mcp .              # MCP server — 10 tools: find_symbol 
                                          # draft_code (brain plans, custom model generates, graph verifies)
 jarvis-graphify ask "how does auth work?"  # answer from the graph, no source reading
 jarvis-graphify find "rate limiting"       # semantic/keyword symbol search (JSON)
+jarvis-graphify configure --embedding-model nomic-embed-text  # enable semantic search (local ollama, auto-downloads model)
+jarvis-graphify embed .                     # build vectors from existing graph.json (no re-scan)
 jarvis-graphify assess "add user export" --steps "export_user, save_file"   # drift check (graph + LLM)
 jarvis-graphify draft "implement export_user" --targets "UserService"       # grounded, verified code-gen
 ```
@@ -83,8 +85,12 @@ tool, query, machine user, IP, client) is logged to `utilization_log.jsonl` and
 pushed to the Jarvis server whenever a server target is configured (server-config
 set, or the jarvis_server backend).
 
-Semantic search: a `graph_embeddings.json` is built at scan time when the LLM
-backend exposes an /embeddings endpoint; otherwise `find`/`ask` use keyword search.
+Semantic search: `graph_embeddings.json` is built (a) automatically during
+`jarvis-graphify .` / `render`, and (b) on demand via `jarvis-graphify embed`.
+Embeddings use a dedicated provider — set with `configure --embedding-model` — so
+you can run a small LOCAL ollama model (auto-downloaded) even when chat is on
+jarvis_server/litellm. jarvis_server backend uses its own `/api/v1/llm/embeddings`.
+Without an embeddings provider, `find`/`ask` fall back to keyword search.
 
 ## Server push
 ```bash

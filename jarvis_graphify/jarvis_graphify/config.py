@@ -122,6 +122,29 @@ def update_llm_settings(target_dir: Path, backend: str,
     return settings_path
 
 
+def update_embeddings_settings(target_dir: Path, provider: str, model: str,
+                               url: str | None = None, api_key: str | None = None,
+                               global_scope: bool = False) -> Path:
+    """Write the dedicated `llm.embeddings` block so semantic search can use a
+    separate (often local Ollama) provider, independent of the chat backend."""
+    settings_path = settings_path_for(target_dir, global_scope)
+    if not settings_path.exists():
+        create_settings(target_dir, global_scope=global_scope)
+    raw = json.loads(settings_path.read_text(encoding="utf-8"))
+    llm = raw.setdefault("llm", {})
+    emb = llm.setdefault("embeddings", {})
+    emb["provider"] = provider
+    emb["model"] = model
+    if url is not None:
+        emb["url"] = url
+    elif provider == "ollama" and not emb.get("url"):
+        emb["url"] = "http://127.0.0.1:11434"
+    if api_key is not None:
+        emb["api_key"] = api_key
+    settings_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    return settings_path
+
+
 def settings_path_for(target_dir: Path | None, global_scope: bool) -> Path:
     """Project settings live in <dir>/jarvis-graphify-in/settings.json;
     global settings in ~/.jarvis-graphify/settings.json."""

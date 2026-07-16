@@ -55,7 +55,44 @@ def _cmd_configure(args) -> int:
         assume_yes=getattr(args, "yes", False),
         force=getattr(args, "force", False),
         global_scope=getattr(args, "global_scope", False),
+        embedding_model=getattr(args, "embedding_model", None),
+        embedding_provider=getattr(args, "embedding_provider", "ollama"),
+        embedding_url=getattr(args, "embedding_url", None),
+        embedding_key=getattr(args, "embedding_key", None),
     )
+
+
+def _cmd_embed(args) -> int:
+    """Build semantic embeddings from the EXISTING graph.json in the out dir —
+    no re-scan. Optionally set the embeddings provider/model first."""
+    rv = _resolve_out(args)
+    if not rv:
+        return 1
+    root, out_dir = rv
+    # optional: (re)configure the embeddings provider before building
+    if getattr(args, "embedding_model", None) is not None or getattr(args, "embedding_provider", None):
+        from .configure import setup_embeddings
+        setup_embeddings(root, getattr(args, "embedding_model", None),
+                         provider=getattr(args, "embedding_provider", None) or "ollama",
+                         url=getattr(args, "embedding_url", None),
+                         key=getattr(args, "embedding_key", None))
+    try:
+        cfg = load_gate_config(root)
+    except Exception as exc:
+        print(f"error: no LLM config — run 'jarvis-graphify configure --embedding-model' first ({exc})",
+              file=sys.stderr)
+        return 1
+    graph = json.loads((out_dir / "graph.json").read_text(encoding="utf-8"))
+    print(f"Embedding {len(graph.get('nodes', []))} nodes from {out_dir/'graph.json'}…")
+    n = build_embeddings(graph.get("nodes", []), cfg, out_dir, verbose=True)
+    if n:
+        print(f"✓ {n} vectors → {out_dir/EMB_FILE}  (semantic search is now ON for find/ask/MCP)")
+        return 0
+    print("⚠ no vectors written — the embeddings endpoint was unreachable or returned nothing.",
+          file=sys.stderr)
+    print("  Check: jarvis-graphify configure --embedding-model nomic-embed-text  (local ollama)",
+          file=sys.stderr)
+    return 1
 
 
 # ── integrate ─────────────────────────────────────────────────────────────────
@@ -575,6 +612,17 @@ def main(argv: list[str] | None = None) -> int:
         p_cfg.add_argument("--global", dest="global_scope", action="store_true",
                            help="Configure machine-wide (~/.jarvis-graphify/settings.json) — "
                                 "applies to every project that has no local config")
+        p_cfg.add_argument("--embedding-model", dest="embedding_model", nargs="?",
+                           const="nomic-embed-text", default=None,
+                           help="Enable semantic search: set + download a small embedding model "
+                                "(default: nomic-embed-text via local ollama). Downloads & readies it.")
+        p_cfg.add_argument("--embedding-provider", dest="embedding_provider", default="ollama",
+                           choices=("ollama", "jarvis_server", "litellm", "openai"),
+                           help="Where embeddings run (default: ollama, local)")
+        p_cfg.add_argument("--embedding-url", dest="embedding_url", default=None,
+                           help="Embeddings endpoint URL (defaults: ollama http://127.0.0.1:11434)")
+        p_cfg.add_argument("--embedding-key", dest="embedding_key", default=None,
+                           help="Embeddings API key (for jarvis_server / openai providers)")
 
     # ── scan (default) ───────────────────────────────────────────────────────
     p_scan = sub.add_parser("scan", help="Scan and analyse a codebase (default command)")
@@ -667,6 +715,20 @@ def main(argv: list[str] | None = None) -> int:
     p_find.add_argument("--out", default=None, help="Output directory")
     p_find.add_argument("--top-k", type=int, default=8, help="Max results (default: 8)")
 
+    # ── embed (build semantic vectors from existing graph.json) ────────────────
+    p_embed = sub.add_parser(
+        "embed", help="Build semantic embeddings from the existing graph.json (no re-scan)",
+    )
+    p_embed.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
+    p_embed.add_argument("--out", default=None, help="Output directory")
+    p_embed.add_argument("--embedding-model", dest="embedding_model", nargs="?",
+                         const="nomic-embed-text", default=None,
+                         help="Set + download the embedding model before building (default nomic-embed-text)")
+    p_embed.add_argument("--embedding-provider", dest="embedding_provider", default=None,
+                         choices=("ollama", "jarvis_server", "litellm", "openai"))
+    p_embed.add_argument("--embedding-url", dest="embedding_url", default=None)
+    p_embed.add_argument("--embedding-key", dest="embedding_key", default=None)
+
     # ── assess (drift check) ───────────────────────────────────────────────────
     p_assess = sub.add_parser(
         "assess", help="Drift check — does a plan serve the query? (graph + LLM)",
@@ -687,13 +749,14 @@ def main(argv: list[str] | None = None) -> int:
     p_draft.add_argument("--out", default=None, help="Output directory")
 
     argv_list = list(argv) if argv is not None else sys.argv[1:]
-    # Convenience flag forms: --server-config / --configure work like subcommands
-    _FLAG_ALIASES = {"--server-config": "server-config", "--configure": "configure"}
+    # Convenience flag forms: --server-config / --configure / --embed work like subcommands
+    _FLAG_ALIASES = {"--server-config": "server-config", "--configure": "configure",
+                     "--embed": "embed"}
     argv_list = [_FLAG_ALIASES.get(a, a) for a in argv_list]
 
     # If the first meaningful argument isn't a known subcommand, default to "scan"
     _SUBCOMMANDS = {"setup", "configure", "scan", "integrate", "update", "render",
-                    "server-config", "serve-mcp", "ask", "find", "assess", "draft"}
+                    "server-config", "serve-mcp", "ask", "find", "assess", "draft", "embed"}
     _TOP_FLAGS   = {"--version", "--help", "-h"}
     first = next((a for a in argv_list if not a.startswith("-")), None)
     has_top_flag = bool(set(argv_list) & _TOP_FLAGS)
@@ -724,6 +787,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_ask(args)
     if args.command == "find":
         return _cmd_find(args)
+    if args.command == "embed":
+        return _cmd_embed(args)
     if args.command == "assess":
         return _cmd_assess(args)
     if args.command == "draft":

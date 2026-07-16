@@ -18,20 +18,48 @@ from pathlib import Path
 
 EMB_FILE = "graph_embeddings.json"
 
+# Small, fast, local default for the Ollama embeddings provider.
+DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"   # 274MB, 768-dim; tiny alt: all-minilm
+DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+
 
 def _endpoint_and_model(config: dict) -> tuple[str, str, str, bool]:
-    """Return (embeddings_url, model, api_key, ssl_verify) from the LLM config,
-    or ('', ...) when the backend has no usable embeddings endpoint."""
+    """Return (embeddings_url, model, api_key, ssl_verify).
+
+    Priority:
+      1. A dedicated `embeddings` block (llm.embeddings) — lets embeddings run on a
+         different provider than chat (e.g. chat on jarvis_server/litellm, embeddings
+         on a small LOCAL ollama model). provider: ollama | jarvis_server | litellm/openai.
+      2. Otherwise derive from the chat backend (ollama/litellm/jarvis_server).
+    Returns ('', ...) when no usable embeddings endpoint is configured.
+    """
+    emb = config.get("embeddings") or {}
+    if emb.get("provider") or emb.get("url") or emb.get("base_url"):
+        provider = emb.get("provider", "ollama")
+        model = emb.get("model", "") or (DEFAULT_OLLAMA_EMBED_MODEL if provider == "ollama"
+                                         else "text-embedding-3-small")
+        key = emb.get("api_key", "") or ""
+        ssl_verify = emb.get("ssl_verify", True)
+        if provider == "ollama":
+            base = (emb.get("url") or emb.get("base_url") or DEFAULT_OLLAMA_URL).rstrip("/")
+            return f"{base}/api/embeddings", model, key, ssl_verify
+        if provider == "jarvis_server":
+            base = (emb.get("url") or emb.get("base_url") or "").rstrip("/")
+            return (f"{base}/api/v1/llm/embeddings" if base else "", model, key, ssl_verify)
+        # litellm / openai style
+        base = (emb.get("url") or emb.get("base_url") or "").rstrip("/")
+        return (f"{base}/embeddings" if base else "", model, key, ssl_verify)
+
+    # ── fall back to the chat backend ──
     backend = config.get("backend", "")
     block = config.get(backend, {}) if backend else {}
     ssl_verify = block.get("ssl_verify", True)
     api_key = block.get("api_key", "") or ""
-    # explicit override wins
     model = block.get("embedding_model", "")
 
     if backend == "ollama":
-        base = block.get("base_url", "http://127.0.0.1:11434").rstrip("/")
-        return f"{base}/api/embeddings", model or "nomic-embed-text", api_key, ssl_verify
+        base = block.get("base_url", DEFAULT_OLLAMA_URL).rstrip("/")
+        return f"{base}/api/embeddings", model or DEFAULT_OLLAMA_EMBED_MODEL, api_key, ssl_verify
     if backend == "litellm":
         base = block.get("base_url", "").rstrip("/")
         return (f"{base}/embeddings" if base else "", model or "text-embedding-3-small",
@@ -41,6 +69,52 @@ def _endpoint_and_model(config: dict) -> tuple[str, str, str, bool]:
         return (f"{base}/api/v1/llm/embeddings" if base else "",
                 model or "jarvis-embed", api_key, ssl_verify)
     return "", "", "", True
+
+
+# ── Ollama provisioning (download + ready the small embedding model) ───────────
+
+def ensure_ollama_ready(model: str = DEFAULT_OLLAMA_EMBED_MODEL,
+                        base_url: str = DEFAULT_OLLAMA_URL) -> tuple[bool, str]:
+    """Make a local Ollama embedding model READY: verify the server is up and pull
+    the model if missing. Returns (ok, message). Best-effort, never raises."""
+    import shutil
+    import subprocess
+    base = base_url.rstrip("/")
+
+    # 1. Is the ollama server reachable?
+    try:
+        req = urllib.request.Request(f"{base}/api/tags")
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            tags = json.loads(resp.read())
+        have = {m.get("name", "").split(":")[0] for m in tags.get("models", [])}
+    except Exception:
+        if not shutil.which("ollama"):
+            return False, ("Ollama is not installed. Install from https://ollama.com/download, "
+                           "then re-run:  jarvis-graphify configure --embedding-model " + model)
+        # server not running — try to start it in the background
+        try:
+            subprocess.Popen(["ollama", "serve"], stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL)
+        except Exception:
+            pass
+        have = set()
+
+    short = model.split(":")[0]
+    if short in have:
+        return True, f"Ollama embedding model '{model}' is ready."
+
+    # 2. Pull the model (downloads it, makes it ready)
+    if not shutil.which("ollama"):
+        return False, ("Ollama CLI not found to pull the model. Install Ollama, then: "
+                       f"ollama pull {model}")
+    try:
+        print(f"  Downloading Ollama embedding model '{model}' (one-time)…")
+        r = subprocess.run(["ollama", "pull", model], timeout=1800)
+        if r.returncode == 0:
+            return True, f"Ollama embedding model '{model}' downloaded and ready."
+        return False, f"`ollama pull {model}` failed (exit {r.returncode})."
+    except Exception as exc:
+        return False, f"Could not pull '{model}': {exc}"
 
 
 def _ctx(verify: bool) -> ssl.SSLContext | None:

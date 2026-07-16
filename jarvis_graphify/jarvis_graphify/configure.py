@@ -19,9 +19,29 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
-from .config import create_settings, set_settings_mode, update_llm_settings
+from .config import (create_settings, set_settings_mode, update_llm_settings,
+                     update_embeddings_settings)
 from .modes import MODES, confirm_ai_mode, install_mode
 from .server import save_server_config
+from .embeddings import ensure_ollama_ready, DEFAULT_OLLAMA_EMBED_MODEL, DEFAULT_OLLAMA_URL
+
+
+def setup_embeddings(root: Path, model: str | None, provider: str = "ollama",
+                     url: str | None = None, key: str | None = None,
+                     global_scope: bool = False) -> None:
+    """Configure semantic-search embeddings and, for the local Ollama provider,
+    download + ready the small model. Called from `configure --embedding-model`
+    and (optionally) at install time for global setup."""
+    model = model or DEFAULT_OLLAMA_EMBED_MODEL
+    if provider == "ollama":
+        url = url or DEFAULT_OLLAMA_URL
+        print(f"\nSetting up local semantic-search embeddings (ollama · {model})…")
+        ok, msg = ensure_ollama_ready(model, url)
+        print(("  ✓ " if ok else "  ⚠ ") + msg)
+    p = update_embeddings_settings(root, provider, model, url=url, api_key=key,
+                                   global_scope=global_scope)
+    print(f"  ✓ embeddings config saved: {p}")
+    print("  Vectors build on the next  jarvis-graphify .  /  render  — or now:  jarvis-graphify embed")
 
 BACKENDS = ("jarvis_server", "litellm", "ollama")
 
@@ -89,9 +109,22 @@ def _fail_non_interactive(missing: list[str]) -> int:
 def run_configure(root: Path, mode: str | None = None, backend: str | None = None,
                   url: str | None = None, key: str | None = None,
                   model: str | None = None, assume_yes: bool = False,
-                  force: bool = False, global_scope: bool = False) -> int:
+                  force: bool = False, global_scope: bool = False,
+                  embedding_model: str | None = None,
+                  embedding_provider: str = "ollama",
+                  embedding_url: str | None = None,
+                  embedding_key: str | None = None) -> int:
     """The full configure flow (interactive where values are missing)."""
     tty = sys.stdin.isatty()
+
+    # --embedding-model: set up semantic-search embeddings and return (standalone).
+    if embedding_model is not None:
+        setup_embeddings(root, embedding_model or DEFAULT_OLLAMA_EMBED_MODEL,
+                         provider=embedding_provider, url=embedding_url,
+                         key=embedding_key, global_scope=global_scope)
+        # if only embeddings were requested (no mode/backend), we're done
+        if mode is None and backend is None:
+            return 0
 
     # Backend name given as --mode is shorthand for custom_intelligence + backend
     if mode in BACKENDS:
