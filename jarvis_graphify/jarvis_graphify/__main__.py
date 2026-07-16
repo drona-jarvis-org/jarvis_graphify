@@ -62,6 +62,25 @@ def _cmd_configure(args) -> int:
     )
 
 
+def _cmd_render_html(args) -> int:
+    """Rebuild ONLY graph.html from the existing graph.json (no scan, no version,
+    no LLM). Fast, offline — use it to regenerate the viewer after an out-of-band
+    edit or to recover from a corrupted/old html."""
+    rv = _resolve_out(args)
+    if not rv:
+        return 1
+    root, out_dir = rv
+    try:
+        graph = json.loads((out_dir / "graph.json").read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        print(f"error: graph.json is not valid JSON — {exc}", file=sys.stderr)
+        return 1
+    p = write_graph_html(graph, out_dir, title=root.name)
+    print(f"✓ graph.html rebuilt → {p}")
+    print(f"  {len(graph.get('nodes', []))} nodes · open it in any browser")
+    return 0
+
+
 def _cmd_embed(args) -> int:
     """Build semantic embeddings from the EXISTING graph.json in the out dir —
     no re-scan. Optionally set the embeddings provider/model first."""
@@ -715,6 +734,13 @@ def main(argv: list[str] | None = None) -> int:
     p_find.add_argument("--out", default=None, help="Output directory")
     p_find.add_argument("--top-k", type=int, default=8, help="Max results (default: 8)")
 
+    # ── render-html (rebuild only graph.html from existing graph.json) ─────────
+    p_html = sub.add_parser(
+        "render-html", help="Rebuild only graph.html from the existing graph.json (no scan/LLM)",
+    )
+    p_html.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
+    p_html.add_argument("--out", default=None, help="Output directory")
+
     # ── embed (build semantic vectors from existing graph.json) ────────────────
     p_embed = sub.add_parser(
         "embed", help="Build semantic embeddings from the existing graph.json (no re-scan)",
@@ -751,12 +777,12 @@ def main(argv: list[str] | None = None) -> int:
     argv_list = list(argv) if argv is not None else sys.argv[1:]
     # Convenience flag forms: --server-config / --configure / --embed work like subcommands
     _FLAG_ALIASES = {"--server-config": "server-config", "--configure": "configure",
-                     "--embed": "embed"}
+                     "--embed": "embed", "--html": "render-html"}
     argv_list = [_FLAG_ALIASES.get(a, a) for a in argv_list]
 
     # If the first meaningful argument isn't a known subcommand, default to "scan"
     _SUBCOMMANDS = {"setup", "configure", "scan", "integrate", "update", "render",
-                    "server-config", "serve-mcp", "ask", "find", "assess", "draft", "embed"}
+                    "server-config", "serve-mcp", "ask", "find", "assess", "draft", "embed", "render-html"}
     _TOP_FLAGS   = {"--version", "--help", "-h"}
     first = next((a for a in argv_list if not a.startswith("-")), None)
     has_top_flag = bool(set(argv_list) & _TOP_FLAGS)
@@ -789,6 +815,8 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_find(args)
     if args.command == "embed":
         return _cmd_embed(args)
+    if args.command == "render-html":
+        return _cmd_render_html(args)
     if args.command == "assess":
         return _cmd_assess(args)
     if args.command == "draft":

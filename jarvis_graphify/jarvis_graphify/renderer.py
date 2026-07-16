@@ -595,10 +595,24 @@ document.addEventListener('click', e => { if (!e.target.closest('#search-wrap'))
 """
 
 
+def _safe_embed_json(graph: dict) -> str:
+    """Serialise graph JSON for embedding inside a <script> tag.
+
+    Summaries can legitimately contain </script, <, >, & or the JS line separators
+    U+2028/U+2029 -- any of which would terminate the script tag early (blank graph)
+    or break the JS string literal. Escaping them to \\uXXXX keeps the JSON parsing
+    identical while making it impossible to break out of the tag.
+    """
+    s = json.dumps(graph, ensure_ascii=False)
+    s = s.replace("<", "\\u003c").replace(">", "\\u003e").replace("&", "\\u0026")
+    s = s.replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+    return s
+
+
 def write_graph_html(graph: dict, out_dir: Path, title: str = "Code Graph") -> Path:
     html = (_HTML
             .replace("__TITLE__", title)
-            .replace("__GRAPH_JSON__", json.dumps(graph, ensure_ascii=False)))
+            .replace("__GRAPH_JSON__", _safe_embed_json(graph)))
     out = out_dir / "graph.html"
     out.write_text(html, encoding="utf-8")
     return out
