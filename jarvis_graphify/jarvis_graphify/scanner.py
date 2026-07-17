@@ -80,10 +80,12 @@ def _safe_id(*parts: str) -> str:
 
 
 def _rel(path: Path, root: Path) -> str:
+    # Always use forward slashes so paths are portable and the folder hierarchy
+    # builds correctly on Windows (where relative_to yields backslashes).
     try:
-        return str(path.relative_to(root))
+        return str(path.relative_to(root)).replace("\\", "/")
     except ValueError:
-        return str(path)
+        return str(path).replace("\\", "/")
 
 
 # ── Exclusion helpers ──────────────────────────────────────────────────────

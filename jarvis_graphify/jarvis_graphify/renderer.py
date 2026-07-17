@@ -55,6 +55,20 @@ body {
 .tbtn:hover { color: var(--text); border-color: var(--blue); }
 .tbtn.on { color: var(--blue); border-color: var(--blue); background: #16203a; }
 
+/* filter bar */
+#filter-bar {
+  display: none; align-items: center; gap: 12px; flex-wrap: wrap;
+  padding: 7px 14px; background: var(--panel2); border-bottom: 1px solid var(--line);
+  font-size: 11px; color: var(--dim); flex-shrink: 0;
+}
+#filter-bar.open { display: flex; }
+.fb-label { color: var(--faint); text-transform: uppercase; letter-spacing: .06em; font-size: 10px; }
+.fb-chk { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; user-select: none; }
+.fb-chk input { accent-color: var(--blue); cursor: pointer; }
+.fb-sep { width: 1px; height: 16px; background: var(--line); }
+.fb-quick { cursor: pointer; padding: 2px 9px; border: 1px solid var(--line); border-radius: 12px; color: var(--dim); }
+.fb-quick:hover { color: var(--blue); border-color: var(--blue); }
+
 /* ══ Main split ══ */
 #main { flex: 1; display: flex; min-height: 0; }
 #graph-wrap { flex: 1; position: relative; min-width: 0; }
@@ -222,7 +236,23 @@ body {
   <div class="tbtn" onclick="zoomBy(1.25)" title="Zoom in">＋</div>
   <div class="tbtn" onclick="zoomBy(0.8)" title="Zoom out">－</div>
   <div class="tbtn on" id="physics-btn" onclick="togglePhysics()" title="Toggle force layout">物 Physics</div>
+  <div class="tbtn" id="filter-btn" onclick="toggleFilterBar()" title="Show/hide node types">⚑ Filter</div>
   <div class="tbtn" id="legend-btn" onclick="toggleLegend()">Legend</div>
+</div>
+
+<div id="filter-bar">
+  <span class="fb-label">Show node types:</span>
+  <label class="fb-chk"><input type="checkbox" data-kind="project"  checked onchange="applyFilter()"> project</label>
+  <label class="fb-chk"><input type="checkbox" data-kind="package"  checked onchange="applyFilter()"> folders</label>
+  <label class="fb-chk"><input type="checkbox" data-kind="file"     checked onchange="applyFilter()"> files</label>
+  <label class="fb-chk"><input type="checkbox" data-kind="class"    checked onchange="applyFilter()"> classes</label>
+  <label class="fb-chk"><input type="checkbox" data-kind="function" checked onchange="applyFilter()"> functions</label>
+  <label class="fb-chk"><input type="checkbox" data-kind="method"   checked onchange="applyFilter()"> methods</label>
+  <label class="fb-chk"><input type="checkbox" data-kind="import"   checked onchange="applyFilter()"> libraries</label>
+  <span class="fb-sep"></span>
+  <span class="fb-quick" onclick="filterPreset('overview')">Overview</span>
+  <span class="fb-quick" onclick="filterPreset('all')">All</span>
+  <span class="fb-quick" onclick="filterPreset('code')">Code only</span>
 </div>
 
 <div id="main">
@@ -308,27 +338,56 @@ function firstLine(n) {
 }
 
 // ── network ──
-const visNodes = new vis.DataSet(RAW.nodes.map(n => ({
-  id: n.id,
-  label: (n.is_entry_point ? '⭐ ' : '') + (n.is_exit_point ? '🏁 ' : '') + n.label,
-  color: n.color, shape: n.shape, size: n.size || 14,
-  font: { color: '#dde3f0', size: n.is_entry_point ? 13 : 11, face: 'sans-serif' },
-  borderWidth: n.is_entry_point || n.is_exit_point ? 2 : 1,
-})));
-const visEdges = new vis.DataSet(RAW.edges.map((e, i) => ({ ...e, id: 'e' + i,
-  dashes: e.relation === 'contains' ? [2, 4] : false, width: e.relation === 'calls' ? 2 : 1 })));
+// Big graphs (many nodes) are a hairball; start in an "overview" that hides the
+// most numerous leaf kinds (functions/methods/imports) and keeps folders/files/classes.
+const KIND_OF = {}; RAW.nodes.forEach(n => { KIND_OF[n.id] = n.kind; });
+const BIG_GRAPH = RAW.nodes.length > 300;
+const ALL_KINDS = ['project','package','file','class','function','method','import'];
+// Big graphs open in a clean "Overview" (folders/files/classes) so they don't
+// render as a hairball AND so physics only stabilises the visible subset (hidden
+// nodes are excluded from vis-network physics → fast load).
+let visibleKinds = new Set(BIG_GRAPH ? ['project','package','file'] : ALL_KINDS);
+
+function _visNode(n) {
+  return {
+    id: n.id,
+    label: (n.is_entry_point ? '⭐ ' : '') + (n.is_exit_point ? '🏁 ' : '') + n.label,
+    color: n.color, shape: n.shape, size: n.size || 14,
+    font: { color: '#dde3f0', size: n.is_entry_point ? 13 : 11, face: 'sans-serif' },
+    borderWidth: n.is_entry_point || n.is_exit_point ? 2 : 1,
+  };
+}
+// Only VISIBLE nodes/edges go into the DataSets — physics + rendering then scale
+// with the current filter, not the whole graph (keeps big graphs responsive).
+function _shownIds() { return new Set(RAW.nodes.filter(n => visibleKinds.has(n.kind)).map(n => n.id)); }
+let _shown = _shownIds();
+const visNodes = new vis.DataSet(RAW.nodes.filter(n => _shown.has(n.id)).map(_visNode));
+const visEdges = new vis.DataSet(RAW.edges
+  .map((e, i) => ({ ...e, id: 'e' + i,
+    dashes: e.relation === 'contains' ? [2, 4] : false, width: e.relation === 'calls' ? 2 : 1 }))
+  .filter(e => _shown.has(e.from) && _shown.has(e.to)));
 const network = new vis.Network(document.getElementById('graph'),
   { nodes: visNodes, edges: visEdges },
   {
-    physics: { stabilization: { iterations: 250 },
+    physics: { stabilization: { iterations: BIG_GRAPH ? 120 : 250 },
                barnesHut: { gravitationalConstant: -12000, springLength: 140, avoidOverlap: 0.3 } },
     interaction: { tooltipDelay: 120, hideEdgesOnDrag: true, hover: true,
                    navigationButtons: false, keyboard: { enabled: true, bindToWindow: false },
                    zoomSpeed: 0.7 },
-    edges: { smooth: { type: 'continuous', roundness: 0.25 } },
+    edges: { smooth: BIG_GRAPH ? false : { type: 'continuous', roundness: 0.25 } },
   });
 let physicsOn = true;
 network.once('stabilizationIterationsDone', () => { setPhysics(false); network.fit({animation:{duration:400}}); });
+// initial UI state: reflect the (possibly overview) filter chosen above
+window.addEventListener('DOMContentLoaded', () => {
+  _syncChecks();
+  if (BIG_GRAPH) {
+    document.getElementById('filter-bar').classList.add('open');
+    document.getElementById('filter-btn').classList.add('on');
+    const s = document.getElementById('stats');
+    if (s) s.textContent = _shown.size + ' shown / ' + RAW.nodes.length + ' nodes · big graph — Overview (use ⚑ Filter)';
+  }
+});
 function setPhysics(on) {
   physicsOn = on;
   network.setOptions({ physics: { enabled: on } });
@@ -342,6 +401,42 @@ function toggleLegend() {
   const on = l.style.display === 'block';
   l.style.display = on ? 'none' : 'block';
   document.getElementById('legend-btn').classList.toggle('on', !on);
+}
+
+// ── node-type filters ──
+function toggleFilterBar() {
+  const b = document.getElementById('filter-bar');
+  b.classList.toggle('open');
+  document.getElementById('filter-btn').classList.toggle('on', b.classList.contains('open'));
+}
+function _syncChecks() {
+  document.querySelectorAll('#filter-bar input[data-kind]').forEach(c => {
+    c.checked = visibleKinds.has(c.dataset.kind);
+  });
+}
+function applyFilter() {
+  visibleKinds = new Set();
+  document.querySelectorAll('#filter-bar input[data-kind]:checked')
+    .forEach(c => visibleKinds.add(c.dataset.kind));
+  _shown = _shownIds();
+  // rebuild DataSets with only the visible subset (physics scales with the filter)
+  visNodes.clear();
+  visNodes.add(RAW.nodes.filter(n => _shown.has(n.id)).map(_visNode));
+  visEdges.clear();
+  visEdges.add(RAW.edges
+    .map((e, i) => ({ ...e, id: 'e' + i,
+      dashes: e.relation === 'contains' ? [2, 4] : false, width: e.relation === 'calls' ? 2 : 1 }))
+    .filter(e => _shown.has(e.from) && _shown.has(e.to)));
+  document.getElementById('stats').textContent =
+    _shown.size + ' shown / ' + RAW.nodes.length + ' nodes · ' + visEdges.length + ' edges';
+  setPhysics(true);
+  setTimeout(() => setPhysics(false), 1500);   // brief re-settle, then freeze
+}
+function filterPreset(which) {
+  if (which === 'all') visibleKinds = new Set(['project','package','file','class','function','method','import']);
+  else if (which === 'overview') visibleKinds = new Set(['project','package','file','class']);
+  else if (which === 'code') visibleKinds = new Set(['file','class','function','method']);
+  _syncChecks(); applyFilter();
 }
 
 document.getElementById('stats').textContent =
@@ -609,7 +704,67 @@ def _safe_embed_json(graph: dict) -> str:
     return s
 
 
+_PKG_COLOR = "#9C755F"
+_PROJ_COLOR = "#B07AA1"
+
+
+def _ensure_hierarchy(graph: dict, title: str) -> dict:
+    """Guarantee project + folder (package) nodes with labels exist, synthesizing
+    them from file paths when a graph.json (e.g. from an older scan) lacks them.
+    Makes render-html show folder labels on any graph. Non-destructive."""
+    nodes = graph.get("nodes", [])
+    # Normalize Windows backslash paths to forward slashes (older Windows scans)
+    for n in nodes:
+        if n.get("file") and "\\" in n["file"]:
+            n["file"] = n["file"].replace("\\", "/")
+        if n.get("label") and "\\" in n["label"]:
+            n["label"] = n["label"].replace("\\", "/")
+    kinds = {n.get("kind") for n in nodes}
+    if "package" in kinds:          # already has folders — nothing to do
+        return graph
+    ids = {n["id"] for n in nodes}
+    files = [n for n in nodes if n.get("kind") == "file" and "/" in (n.get("file") or "")]
+    if not files:
+        return graph                # flat project, no folders to make
+
+    new_nodes, new_edges = [], []
+    root_id = "__project__"
+    if root_id not in ids:
+        new_nodes.append({"id": root_id, "label": title, "kind": "project", "file": "",
+                          "line": 0, "summary": "", "sections": {}, "color": _PROJ_COLOR,
+                          "shape": "hexagon", "size": 30, "is_entry_point": False,
+                          "is_exit_point": False, "is_sensitive": False})
+        ids.add(root_id)
+    seen = set()
+    for fn in files:
+        parts = fn["file"].split("/")
+        parent = root_id
+        for depth in range(len(parts) - 1):
+            pkg_path = "/".join(parts[:depth + 1])
+            pkg_id = "__pkg__" + pkg_path.replace("/", "_").replace(".", "_").lower()
+            if pkg_id not in seen and pkg_id not in ids:
+                seen.add(pkg_id)
+                new_nodes.append({"id": pkg_id, "label": parts[depth] + "/", "kind": "package",
+                                  "file": pkg_path, "line": 0, "summary": "", "sections": {},
+                                  "color": _PKG_COLOR, "shape": "hexagon", "size": 22,
+                                  "is_entry_point": False, "is_exit_point": False,
+                                  "is_sensitive": False})
+            new_edges.append({"from": parent, "to": pkg_id, "relation": "contains",
+                              "arrows": "to", "title": "contains"})
+            parent = pkg_id
+        new_edges.append({"from": parent, "to": fn["id"], "relation": "contains",
+                          "arrows": "to", "title": "contains"})
+
+    # de-dup contains edges we just added
+    existing = {(e.get("from"), e.get("to"), e.get("relation")) for e in graph.get("edges", [])}
+    graph["nodes"] = nodes + new_nodes
+    graph["edges"] = graph.get("edges", []) + [
+        e for e in new_edges if (e["from"], e["to"], e["relation"]) not in existing]
+    return graph
+
+
 def write_graph_html(graph: dict, out_dir: Path, title: str = "Code Graph") -> Path:
+    graph = _ensure_hierarchy(graph, title)
     html = (_HTML
             .replace("__TITLE__", title)
             .replace("__GRAPH_JSON__", _safe_embed_json(graph)))
