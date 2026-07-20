@@ -42,7 +42,7 @@ jobs:
             --distpath dist \
             --specpath /tmp \
             --paths jarvis_graphify \
-            --add-data "jarvis_graphify/jarvis_graphify/vis-network.min.js:jarvis_graphify" \
+            --add-data "$PWD/jarvis_graphify/jarvis_graphify/vis-network.min.js:jarvis_graphify" \
             jarvis_graphify/entrypoint.py
 
       - name: Build executable (Windows)
@@ -53,7 +53,7 @@ jobs:
             --name "${{ matrix.asset_name }}" `
             --distpath dist `
             --paths jarvis_graphify `
-            --add-data "jarvis_graphify\jarvis_graphify\vis-network.min.js;jarvis_graphify" `
+            --add-data "$PWD\jarvis_graphify\jarvis_graphify\vis-network.min.js;jarvis_graphify" `
             jarvis_graphify\entrypoint.py
 
       - name: Upload artifact
