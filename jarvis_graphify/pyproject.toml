@@ -23,4 +23,4 @@ where = ["."]
 include = ["jarvis_graphify*"]
 
 [tool.setuptools.package-data]
-jarvis_graphify = ["skill.md"]
+jarvis_graphify = ["skill.md", "vis-network.min.js"]

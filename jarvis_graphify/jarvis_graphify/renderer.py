@@ -320,7 +320,7 @@ body {
   </div>
 </div>
 
-<script src="https://unpkg.com/vis-network/standalone/umd/vis-network.min.js"></script>
+__VIS_LIB__
 <script>
 const RAW = __GRAPH_JSON__;
 const nodeMap = {};
@@ -763,10 +763,33 @@ def _ensure_hierarchy(graph: dict, title: str) -> dict:
     return graph
 
 
+def _vis_lib_tag() -> str:
+    """Inline the bundled vis-network library so graph.html is fully self-contained
+    — works offline and behind corporate proxies (file:// with no CDN access).
+    Falls back to the CDN only if the bundled asset is missing."""
+    import sys
+    candidates = [Path(__file__).with_name("vis-network.min.js")]
+    meipass = getattr(sys, "_MEIPASS", None)   # PyInstaller onefile extract dir
+    if meipass:
+        candidates.append(Path(meipass) / "jarvis_graphify" / "vis-network.min.js")
+        candidates.append(Path(meipass) / "vis-network.min.js")
+    lib = next((c for c in candidates if c.exists()), candidates[0])
+    try:
+        js = lib.read_text(encoding="utf-8")
+        # guard: the library text can't contain a raw </script>; UMD builds don't,
+        # but escape defensively so it never terminates the tag early.
+        js = js.replace("</script", "<\\/script")
+        return "<script>\n" + js + "\n</script>"
+    except Exception:
+        return ('<script src="https://unpkg.com/vis-network/standalone/umd/'
+                'vis-network.min.js"></script>')
+
+
 def write_graph_html(graph: dict, out_dir: Path, title: str = "Code Graph") -> Path:
     graph = _ensure_hierarchy(graph, title)
     html = (_HTML
             .replace("__TITLE__", title)
+            .replace("__VIS_LIB__", _vis_lib_tag())
             .replace("__GRAPH_JSON__", _safe_embed_json(graph)))
     out = out_dir / "graph.html"
     out.write_text(html, encoding="utf-8")
