@@ -331,10 +331,13 @@ const EXIT_SET  = new Set(RAW.exit_points || []);
 const kindColors = { project:'#B07AA1', package:'#9C755F', file:'#4E79A7', class:'#F28E2B', function:'#59A14F', method:'#76B7B2', import:'#E15759' };
 const esc = s => (s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 function firstLine(n) {
-  if (!n || !n.summary) return '';
-  let s = n.summary.split('\n')[0].replace(/^WHAT:\s*/i, '').trim();
+  if (!n) return '';
+  // prefer sections.what (summary is dropped from the embed on big graphs)
+  let src = (n.sections && (n.sections.what || n.sections.WHAT)) || n.summary || '';
+  if (!src) return '';
+  let s = src.split('\n')[0].replace(/^WHAT:\s*/i, '').trim();
   if (!s) return '';
-  return s.length > 95 ? s.slice(0, 95) + '…' : s + (n.summary.includes('\n') ? ' …' : '');
+  return s.length > 95 ? s.slice(0, 95) + '…' : s;
 }
 
 // ── network ──
@@ -369,7 +372,10 @@ const visEdges = new vis.DataSet(RAW.edges
 const network = new vis.Network(document.getElementById('graph'),
   { nodes: visNodes, edges: visEdges },
   {
-    physics: { stabilization: { iterations: BIG_GRAPH ? 120 : 250 },
+    // improvedLayout runs an expensive O(n^3)-ish pre-layout that HANGS the page
+    // on hundreds of nodes — disable it so large graphs open instantly.
+    layout: { improvedLayout: false },
+    physics: { stabilization: { iterations: BIG_GRAPH ? 80 : 200 },
                barnesHut: { gravitationalConstant: -12000, springLength: 140, avoidOverlap: 0.3 } },
     interaction: { tooltipDelay: 120, hideEdgesOnDrag: true, hover: true,
                    navigationButtons: false, keyboard: { enabled: true, bindToWindow: false },
@@ -378,6 +384,8 @@ const network = new vis.Network(document.getElementById('graph'),
   });
 let physicsOn = true;
 network.once('stabilizationIterationsDone', () => { setPhysics(false); network.fit({animation:{duration:400}}); });
+// safety: if stabilization is slow, freeze + fit after 4s regardless so the page is usable
+setTimeout(() => { try { setPhysics(false); network.fit({animation:{duration:300}}); } catch(e){} }, 4000);
 // initial UI state: reflect the (possibly overview) filter chosen above
 window.addEventListener('DOMContentLoaded', () => {
   _syncChecks();
@@ -796,13 +804,41 @@ def _dedup_all(graph: dict) -> None:
         pass
 
 
+def _slim_for_embed(graph: dict) -> dict:
+    """Shrink the JSON embedded in graph.html WITHOUT losing anything shown when a
+    node is opened — the details panel reads this embedded data (a file:// page
+    cannot fetch graph.json on click), so the full sections MUST stay.
+
+    The only removal is the `summary` field, which is a byte-for-byte duplicate of
+    `sections` that the HTML never reads — ~half the payload, zero detail lost.
+    Connection lists are capped to 60 entries (a node with hundreds of callers is
+    noise in the sidebar; the graph edges still show every link).
+    Only applies to large graphs where size actually hurts."""
+    nodes = graph.get("nodes", [])
+    if len(nodes) <= 250:
+        return graph                     # small graph — embed everything as-is
+
+    slim = []
+    for n in nodes:
+        m = dict(n)
+        if isinstance(m.get("sections"), dict) and m["sections"]:
+            m.pop("summary", None)                 # redundant duplicate of sections
+        if isinstance(m.get("incoming"), list) and len(m["incoming"]) > 60:
+            m["incoming"] = m["incoming"][:60]
+        if isinstance(m.get("outgoing"), list) and len(m["outgoing"]) > 60:
+            m["outgoing"] = m["outgoing"][:60]
+        slim.append(m)
+    return {**graph, "nodes": slim}
+
+
 def write_graph_html(graph: dict, out_dir: Path, title: str = "Code Graph") -> Path:
     _dedup_all(graph)
     graph = _ensure_hierarchy(graph, title)
+    embed = _slim_for_embed(graph)
     html = (_HTML
             .replace("__TITLE__", title)
             .replace("__VIS_LIB__", _vis_lib_tag())
-            .replace("__GRAPH_JSON__", _safe_embed_json(graph)))
+            .replace("__GRAPH_JSON__", _safe_embed_json(embed)))
     out = out_dir / "graph.html"
     out.write_text(html, encoding="utf-8")
     return out
