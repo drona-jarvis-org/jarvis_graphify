@@ -11,11 +11,11 @@ class JarvisGraphify < Formula
   if Hardware::CPU.arm?
     # Apple Silicon — self-contained binary from the public releases repo
     url "https://github.com/drona-jarvis-org/jarvis-graphify-releases/releases/download/v1.2.0/jarvis-graphify-macos-arm64"
-    sha256 "844ebdaae19190460647396e5cc89285809c81ab459092788df8bcdedad3f66e"
+    sha256 "76a24b12e8db6045745432513c368cd735e899eb2f9ad93c27a9c64af4298641"
   else
     # Intel Mac — no native binary; install the wheel into a private venv
     url "https://github.com/drona-jarvis-org/jarvis-graphify-releases/releases/download/v1.2.0/jarvis_graphify-1.2.0-py3-none-any.whl"
-    sha256 "91876fcf094bdb9e8fe5df2e5f619b390551ab8052325b3322103b2e985ff4ab"
+    sha256 "c1f1c06c3a80269c323aa245442c224678da9b258622b2cafa6c41710464b359"
     depends_on "python@3.11"
   end
 
