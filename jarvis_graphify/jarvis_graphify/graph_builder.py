@@ -158,6 +158,44 @@ _SECTION_RE = re.compile(
     r"^(WHAT|WHY|IMPACT|VULNERABILITIES|EXTEND|DECAY):\s*(.*)", re.IGNORECASE)
 
 
+def dedup_text(text: str) -> str:
+    """Collapse repeated sentences/clauses a model sometimes emits (e.g. the same
+    paragraph 3x). Keeps first occurrence + order; matches on normalized text so
+    trivial whitespace differences still dedup. Conservative: only drops EXACT
+    repeats of non-trivial (>25 char) sentences."""
+    if not text or len(text) < 40:
+        return text
+    # split into sentences while keeping delimiters
+    parts = re.split(r"(?<=[.!?])\s+", text.strip())
+    seen, out = set(), []
+    for p in parts:
+        key = re.sub(r"\s+", " ", p.strip().lower())
+        if len(key) > 25 and key in seen:
+            continue
+        if len(key) > 25:
+            seen.add(key)
+        out.append(p.strip())
+    result = " ".join(out)
+    # also catch whole-string N-times repetition (no sentence delimiters)
+    n = len(result)
+    for k in (2, 3, 4):
+        if n % k == 0:
+            chunk = result[: n // k]
+            if chunk * k == result and len(chunk) > 25:
+                return chunk.strip()
+    return result
+
+
+def dedup_node(n: dict) -> None:
+    """Apply dedup_text to a node's summary + every section value, in place."""
+    if n.get("summary"):
+        n["summary"] = dedup_text(n["summary"])
+    secs = n.get("sections")
+    if isinstance(secs, dict):
+        n["sections"] = {k: dedup_text(v) if isinstance(v, str) else v
+                         for k, v in secs.items()}
+
+
 def parse_sections(text: str) -> dict[str, str]:
     """Split a summary into its labelled sections (lower-case keys)."""
     if not text:
@@ -399,6 +437,7 @@ def build_graph(result: ScanResult, project_name: str = "project") -> dict:
         # keep `summary` in sync so search/snippets/older tooling keep working
         if secs and not n.get("summary"):
             n["summary"] = "\n".join(f"{k.upper()}: {v}" for k, v in secs.items())
+        dedup_node(n)   # collapse any repeated sentences the model emitted
 
     sensitive_ids = [n["id"] for n in vis_nodes if n.get("is_sensitive")]
 

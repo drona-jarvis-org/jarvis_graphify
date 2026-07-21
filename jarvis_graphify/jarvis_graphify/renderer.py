@@ -785,7 +785,19 @@ def _vis_lib_tag() -> str:
                 'vis-network.min.js"></script>')
 
 
+def _dedup_all(graph: dict) -> None:
+    """Clean repeated summary text on every node (fixes existing graph.json via
+    render-html; fresh scans are already deduped in build_graph)."""
+    try:
+        from .graph_builder import dedup_node
+        for n in graph.get("nodes", []):
+            dedup_node(n)
+    except Exception:
+        pass
+
+
 def write_graph_html(graph: dict, out_dir: Path, title: str = "Code Graph") -> Path:
+    _dedup_all(graph)
     graph = _ensure_hierarchy(graph, title)
     html = (_HTML
             .replace("__TITLE__", title)
@@ -945,6 +957,7 @@ def _project_tree_md(nodes: list[dict]) -> list[str]:
 
 
 def write_graph_understanding(graph: dict, out_dir: Path, project_path: str = ".") -> Path:
+    _dedup_all(graph)
     nodes = graph["nodes"]
     edges = graph["edges"]
     entry_points = graph.get("entry_points", [])
