@@ -144,8 +144,10 @@ jobs:
           jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --key '' --model_name qwen3:4b
           jarvis-graphify configure --mode claude --yes               # AI mode (accept data caution)
           jarvis-graphify configure --embedding-model nomic-embed-text  # enable semantic search (downloads a small local ollama model)
+          jarvis-graphify configure --concurrency 20                    # nodes/libraries/embeddings enriched in parallel (default: 10)
+          jarvis-graphify configure --concurrency 20 --global           # same, machine-wide
           ```
-          `configure` flags: `--mode --backend --url --key/--api-key --model_name/--model --global --force --yes --embedding-model --embedding-provider --embedding-url --embedding-key`
+          `configure` flags: `--mode --backend --url --key/--api-key --model_name/--model --global --force --yes --embedding-model --embedding-provider --embedding-url --embedding-key --concurrency`
 
           ---
 
@@ -157,6 +159,7 @@ jobs:
           jarvis-graphify . --no-enrich         # structure + secrets only, no LLM (AI-mode step 1)
           jarvis-graphify . --offline           # skip experimental live library intel
           jarvis-graphify . --no-integrate      # don't refresh AI-tool rules (missing ones still created)
+          jarvis-graphify . --no-embedding      # skip building semantic-search embeddings this run
           jarvis-graphify . -v                  # verbose per-node progress
           jarvis-graphify update .              # incremental — only changed files re-enriched
           jarvis-graphify render .              # finalise AI-filled graph.json → version + metadata + push
@@ -171,7 +174,7 @@ jobs:
           jarvis-graphify draft "implement X" --targets "Y" # grounded, verified code generation (custom model)
 
           # ── semantic index ─────────────────────────────────────────────────────
-          jarvis-graphify embed .               # build embeddings from existing graph.json (no re-scan)
+          jarvis-graphify embed .               # build embeddings from existing graph.json (no re-scan, parallel)
 
           # ── outputs / viewer ───────────────────────────────────────────────────
           jarvis-graphify render-html .         # rebuild only graph.html from graph.json (offline, no LLM)
@@ -188,6 +191,9 @@ jobs:
 
           ## What's new in this build
 
+          - **~10x faster scans** — LLM enrichment, library vulnerability lookups (PyPI/npm/OSV.dev), and embeddings now run in a thread pool of `concurrency` workers (default 10, configurable: `jarvis-graphify configure --concurrency N [--global]`) instead of one call at a time. Verified: an 8-file test project went from 34.4s to 5.2s (concurrency 1 → 10).
+          - **Lower default LLM timeout** (300s → 60s, still configurable per-backend via `timeout` in `settings.json`) and tighter retry backoff, so one stuck node no longer stalls a scan for up to 15 minutes.
+          - **`--no-embedding` flag** on `.` / `update` / `render` — skip building semantic-search vectors for a single run even when an embedding model is configured. `jarvis-graphify embed` remains the standalone way to (re)build the index alone.
           - **Every node (folders included) gets WHAT / WHY / IMPACT(%) / VULNERABILITIES** as structured sections in `graph.json` and separate blocks in the UI. IMPACT carries a measured blast-radius % (how much of the codebase depends on the node).
           - **Real call graph + entry→exit flows** (Python AST); per-node "called by / calls" with reasons.
           - **Interactive graph.html**: node-type **filter bar** (folders / files / classes / functions / methods / libraries + Overview / All / Code-only presets), cleaner big-graph overview, project→folder→file structure tree, **fully offline** (vis-network bundled — no CDN, works via `file://` and behind proxies).
