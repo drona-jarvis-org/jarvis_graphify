@@ -12,11 +12,14 @@ keyword search — semantic is a bonus, never a hard dependency.
 from __future__ import annotations
 import json
 import ssl
+import threading
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 EMB_FILE = "graph_embeddings.json"
+DEFAULT_CONCURRENCY = 10  # nodes embedded in parallel; see config.load_scan_settings
 
 # Small, fast, local default for the Ollama embeddings provider.
 DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"   # 274MB, 768-dim; tiny alt: all-minilm
@@ -161,9 +164,14 @@ def embed_text(config: dict, text: str) -> list | None:
 
 
 def build_embeddings(nodes: list, config: dict, out_dir: Path,
-                     verbose: bool = False) -> int:
+                     verbose: bool = False, concurrency: int = DEFAULT_CONCURRENCY) -> int:
     """Embed every node that has a summary. Writes graph_embeddings.json.
-    Returns the number of vectors written (0 = no endpoint / all failed)."""
+    Returns the number of vectors written (0 = no endpoint / all failed).
+
+    Each node is an independent embedding HTTP call, so they run in a thread pool
+    of `concurrency` workers (default 10, configurable via
+    `jarvis-graphify configure --concurrency N`) instead of one at a time.
+    """
     url, model, api_key, verify = _endpoint_and_model(config)
     if not url:
         return 0
@@ -176,14 +184,29 @@ def build_embeddings(nodes: list, config: dict, out_dir: Path,
                   file=sys.stderr)
         return 0
 
-    vectors: dict[str, list] = {}
+    concurrency = max(1, int(concurrency or DEFAULT_CONCURRENCY))
     targets = [n for n in nodes if _node_text(n)]
-    for i, n in enumerate(targets, 1):
-        vec = _embed_one(url, model, api_key, _node_text(n), verify)
-        if vec:
-            vectors[n["id"] if isinstance(n, dict) else n.id] = vec
-        if verbose and i % 25 == 0:
-            print(f"    …embedded {i}/{len(targets)} nodes")
+
+    vectors: dict[str, list] = {}
+    lock = threading.Lock()
+    done = 0
+
+    def _one(n):
+        return n, _embed_one(url, model, api_key, _node_text(n), verify)
+
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = [pool.submit(_one, n) for n in targets]
+        for future in as_completed(futures):
+            n, vec = future.result()
+            if vec:
+                with lock:
+                    vectors[n["id"] if isinstance(n, dict) else n.id] = vec
+            if verbose:
+                with lock:
+                    done += 1
+                    d = done
+                if d % 25 == 0:
+                    print(f"    …embedded {d}/{len(targets)} nodes")
 
     if not vectors:
         return 0

@@ -79,6 +79,45 @@ def load_settings_mode(start: Path | None = None) -> str:
     return "custom_intelligence"
 
 
+_DEFAULT_CONCURRENCY = 10
+
+
+def load_scan_settings(start: Path | None = None) -> dict:
+    """Load the 'scan' section from settings.json (project first, then global).
+    Returns defaults ({'concurrency': 10}) when unset — never raises."""
+    root = (start or Path.cwd()).resolve()
+    for candidate in [root, *root.parents]:
+        p = candidate / _SETTINGS_DIR / _SETTINGS_FILE
+        if p.exists():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                scan = raw.get("scan", {})
+                return {"concurrency": int(scan.get("concurrency", _DEFAULT_CONCURRENCY))}
+            except Exception:
+                return {"concurrency": _DEFAULT_CONCURRENCY}
+    if GLOBAL_SETTINGS.exists():
+        raw = _read_json(GLOBAL_SETTINGS) or {}
+        scan = raw.get("scan", {})
+        try:
+            return {"concurrency": int(scan.get("concurrency", _DEFAULT_CONCURRENCY))}
+        except Exception:
+            return {"concurrency": _DEFAULT_CONCURRENCY}
+    return {"concurrency": _DEFAULT_CONCURRENCY}
+
+
+def set_scan_concurrency(target_dir: Path, concurrency: int, global_scope: bool = False) -> Path:
+    """Set how many nodes/libraries are enriched in parallel (thread pool size).
+    Creates settings.json first if it doesn't exist. Default: 10."""
+    settings_path = settings_path_for(target_dir, global_scope)
+    if not settings_path.exists():
+        create_settings(target_dir, global_scope=global_scope)
+    raw = json.loads(settings_path.read_text(encoding="utf-8"))
+    scan = raw.setdefault("scan", {})
+    scan["concurrency"] = max(1, int(concurrency))
+    settings_path.write_text(json.dumps(raw, indent=2), encoding="utf-8")
+    return settings_path
+
+
 def load_exclusions(start: Path | None = None) -> dict:
     """Load the 'exclude' section from settings.json. Returns {} if not found."""
     root = (start or Path.cwd()).resolve()
@@ -188,6 +227,14 @@ def create_settings(target_dir: Path, force: bool = False,
             "does the enrichment) or claude / cursor / codex (the AI assistant does it)."
         ),
         "mode": mode,
+        "scan": {
+            "_comment": (
+                "How many nodes / libraries are enriched in parallel (thread pool size). "
+                "Higher = faster scans, more concurrent load on your LLM backend / registries. "
+                "Configure with:  jarvis-graphify configure --concurrency 20"
+            ),
+            "concurrency": _DEFAULT_CONCURRENCY
+        },
         "exclude": {
             "_readme": (
                 "Optional. Control what gets LLM summaries and what gets sensitivity scanning.\n"
@@ -238,7 +285,9 @@ def create_settings(target_dir: Path, force: bool = False,
                 ),
                 "base_url": "http://127.0.0.1:11434",
                 "model": "qwen3:4b",
-                "ssl_verify": True
+                "ssl_verify": True,
+                "timeout": 60,
+                "_timeout_note": "Seconds per request. Raise for slow self-hosted models."
             },
 
             "litellm": {
@@ -254,7 +303,9 @@ def create_settings(target_dir: Path, force: bool = False,
                 "api_key": "sk-YOUR-KEY-HERE",
                 "api_key_env": "LITELLM_API_KEY",
                 "ssl_verify": True,
-                "_ssl_note": "Set ssl_verify to false for corporate or self-signed certificates"
+                "_ssl_note": "Set ssl_verify to false for corporate or self-signed certificates",
+                "timeout": 60,
+                "_timeout_note": "Seconds per request. Raise for slow self-hosted models."
             },
 
             "bedrock": {

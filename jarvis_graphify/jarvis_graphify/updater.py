@@ -34,7 +34,7 @@ def get_changed_files(root: Path, graph_json_path: Path) -> set[str] | None:
 
 def update_graph(root: Path, out_dir: Path, config: dict, exclusions: dict,
                  verbose: bool = False, force_libraries: bool = False,
-                 enrich: bool = True) -> tuple[object, set[str], int]:
+                 enrich: bool = True, concurrency: int = 10) -> tuple[object, set[str], int]:
     """Incrementally update the graph — only re-enrich new/modified nodes.
 
     With enrich=False (AI-assisted modes) existing summaries are still reused,
@@ -79,6 +79,7 @@ def update_graph(root: Path, out_dir: Path, config: dict, exclusions: dict,
 
     # Enrich only new / changed nodes
     if enrich:
-        enrich_nodes(nodes_to_enrich, config, verbose=verbose, exclusions=exclusions)
+        enrich_nodes(nodes_to_enrich, config, verbose=verbose, exclusions=exclusions,
+                    concurrency=concurrency)
 
     return result, changed_files, len(nodes_to_enrich)

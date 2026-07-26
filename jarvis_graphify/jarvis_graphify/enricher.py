@@ -2,10 +2,14 @@
 from __future__ import annotations
 import fnmatch
 import sys
+import threading
 import time
 from collections import Counter
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from .llm import call_llm
 from .scanner import CodeNode, NodeKind, _CODE_EXTENSIONS
+
+DEFAULT_CONCURRENCY = 10  # nodes enriched in parallel; see config.load_scan_settings
 
 _SYSTEM = (
     "You are a senior software architect building a code knowledge index used by "
@@ -261,25 +265,58 @@ def preflight_llm(config: dict) -> str | None:
         return str(exc)
 
 
+def _enrich_one(node: CodeNode, prompt: str, config: dict, verbose: bool, label_prefix: str) -> None:
+    """Run the LLM call (with retries) for a single node. Mutates node in place.
+    Retries tolerate transient 429/5xx/timeouts with a short, bounded backoff —
+    kept small since a stuck node no longer blocks the rest of the batch."""
+    last_exc: Exception | None = None
+    for attempt in range(3):
+        try:
+            node.summary = call_llm(config, prompt, _SYSTEM)
+            node.enrich_error = ""
+            last_exc = None
+            break
+        except Exception as exc:
+            last_exc = exc
+            if attempt < 2:
+                wait = 2 * (attempt + 1) + (5 if "429" in str(exc) else 0)
+                if verbose:
+                    print(f"    ~ {label_prefix} retry {attempt + 1} for {node.label} in {wait}s: "
+                          f"{str(exc)[:120]}", file=sys.stderr)
+                time.sleep(wait)
+    if last_exc is not None:
+        node.summary = ""
+        node.enrich_error = str(last_exc)     # stored separately, not polluting summary
+        if verbose:
+            print(f"    ⚠ enrichment failed for {node.label}: {last_exc}", file=sys.stderr)
+
+
 def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False,
-                 exclusions: dict | None = None) -> None:
+                 exclusions: dict | None = None, concurrency: int = DEFAULT_CONCURRENCY) -> None:
     """Mutate ALL nodes in-place (including imports) with LLM-generated working summaries.
 
     Each summary covers: WHAT / WHY / IMPACT / EXTEND (code nodes) or
     WHAT / WHY / IMPACT / DECAY / VULNERABILITIES (library nodes).
     Nodes matching the exclusions dict are skipped silently.
+
+    Enrichment is I/O-bound (one LLM HTTP call per node) so nodes are processed
+    in a thread pool of `concurrency` workers (default 10, configurable via
+    `jarvis-graphify configure --concurrency N`) instead of one-at-a-time —
+    a slow/stuck node no longer stalls the whole scan.
     """
     total = len(nodes)
+    exclusions = exclusions or {}
+    concurrency = max(1, int(concurrency or DEFAULT_CONCURRENCY))
+
+    worklist: list[tuple[int, CodeNode, str]] = []
     for idx, node in enumerate(nodes, 1):
         template = _PROMPTS.get(node.kind, "")
         if not template:
             continue
-
-        if _should_skip(node, exclusions or {}):
+        if _should_skip(node, exclusions):
             if verbose:
                 print(f"  [{idx}/{total}] skipping {node.kind}: {node.label} (excluded)", file=sys.stderr)
             continue
-
         prompt = template.format(
             label=node.label,
             file=getattr(node, "file", ""),
@@ -290,35 +327,31 @@ def enrich_nodes(nodes: list[CodeNode], config: dict, verbose: bool = False,
             callees=getattr(node, "callees_ctx", "(unknown)"),
             impact=getattr(node, "impact_pct", 0),
         )
+        worklist.append((idx, node, prompt))
 
-        if verbose:
-            print(f"  [{idx}/{total}] enriching {node.kind}: {node.label}", file=sys.stderr)
+    if verbose:
+        print(f"  enriching {len(worklist)} nodes across {concurrency} parallel workers…",
+              file=sys.stderr)
 
-        last_exc: Exception | None = None
-        for attempt in range(3):
-            try:
-                node.summary = call_llm(config, prompt, _SYSTEM)
-                node.enrich_error = ""
-                last_exc = None
-                break
-            except Exception as exc:
-                last_exc = exc
-                if attempt < 2:
-                    # transient hiccups (429/5xx/timeouts) usually recover on retry
-                    wait = 3 * (attempt + 1) + (10 if "429" in str(exc) else 0)
-                    if verbose:
-                        print(f"    ~ retry {attempt + 1} for {node.label} in {wait}s: "
-                              f"{str(exc)[:120]}", file=sys.stderr)
-                    time.sleep(wait)
-        if last_exc is not None:
-            node.summary = ""
-            node.enrich_error = str(last_exc)     # stored separately, not polluting summary
+    done_lock = threading.Lock()
+    done = 0
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = {
+            pool.submit(_enrich_one, node, prompt, config, verbose, f"[{idx}/{total}]"): (idx, node)
+            for idx, node, prompt in worklist
+        }
+        for future in as_completed(futures):
+            idx, node = futures[future]
+            future.result()  # _enrich_one never raises — surfaces node.enrich_error instead
             if verbose:
-                print(f"    ⚠ enrichment failed for {node.label}: {last_exc}", file=sys.stderr)
-        if not verbose and idx % 20 == 0:
-            n_fail = sum(1 for x in nodes if getattr(x, "enrich_error", ""))
-            print(f"    …{idx}/{total} processed" + (f" · {n_fail} failed so far" if n_fail else ""),
-                  flush=True)
+                print(f"  [{idx}/{total}] enriched {node.kind}: {node.label}", file=sys.stderr)
+            with done_lock:
+                done += 1
+                d = done
+            if not verbose and d % 20 == 0:
+                n_fail = sum(1 for x in nodes if getattr(x, "enrich_error", ""))
+                print(f"    …{d}/{len(worklist)} processed" + (f" · {n_fail} failed so far" if n_fail else ""),
+                      flush=True)
     _report_failures(nodes)
 
 

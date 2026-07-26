@@ -15,9 +15,11 @@ import ssl
 import sys
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
 _TIMEOUT = 6  # seconds per request — never let a registry stall the scan
+DEFAULT_CONCURRENCY = 10  # libraries looked up in parallel; see config.load_scan_settings
 
 _ECOSYSTEM_BY_EXT = {
     ".py": "PyPI",
@@ -150,30 +152,48 @@ def ecosystem_for(node) -> str:
     return _ECOSYSTEM_BY_EXT.get(ext, "")
 
 
-def enrich_libraries_online(nodes, verbose: bool = False) -> int:
+def enrich_libraries_online(nodes, verbose: bool = False,
+                            concurrency: int = DEFAULT_CONCURRENCY) -> int:
     """Fetch live intel for every import node (ScanResult nodes or graph dicts).
-    Returns how many libraries got data. Never raises — offline just yields 0."""
-    done = 0
+    Returns how many libraries got data. Never raises — offline just yields 0.
+
+    Each library requires 1-2 blocking HTTP calls (PyPI/npm + OSV.dev); these are
+    independent per library, so they run in a thread pool of `concurrency` workers
+    (default 10, configurable via `jarvis-graphify configure --concurrency N`)
+    instead of one registry request at a time.
+    """
     imports = [n for n in nodes
                if (getattr(n, "kind", None) or (isinstance(n, dict) and n.get("kind"))) == "import"]
-    for n in imports:
+    concurrency = max(1, int(concurrency or DEFAULT_CONCURRENCY))
+
+    def _lookup(n):
         name = getattr(n, "label", None) or n["label"]
         eco = ecosystem_for(n)
         if not eco:
-            continue
+            return None
         intel = fetch_lib_intel(name, eco)
-        if not intel:
+        return (n, name, intel)
+
+    done = 0
+    with ThreadPoolExecutor(max_workers=concurrency) as pool:
+        futures = [pool.submit(_lookup, n) for n in imports]
+        for future in as_completed(futures):
+            result = future.result()
+            if result is None:
+                continue
+            n, name, intel = result
+            if not intel:
+                if verbose:
+                    print(f"    ~ {name}: registry unreachable (offline?)", file=sys.stderr)
+                continue
+            if isinstance(n, dict):
+                n["lib_meta"] = intel
+            else:
+                # ScanResult path: graph_builder parses source_snippet JSON → lib_meta
+                n.source_snippet = json.dumps(intel)
+            done += 1
             if verbose:
-                print(f"    ~ {name}: registry unreachable (offline?)", file=sys.stderr)
-            continue
-        if isinstance(n, dict):
-            n["lib_meta"] = intel
-        else:
-            # ScanResult path: graph_builder parses source_snippet JSON → lib_meta
-            n.source_snippet = json.dumps(intel)
-        done += 1
-        if verbose:
-            v = intel.get("latest_version", "?")
-            c = intel.get("osv_vuln_count", 0)
-            print(f"    ✓ {name}: latest {v} · {c} known vuln(s)", file=sys.stderr)
+                v = intel.get("latest_version", "?")
+                c = intel.get("osv_vuln_count", 0)
+                print(f"    ✓ {name}: latest {v} · {c} known vuln(s)", file=sys.stderr)
     return done

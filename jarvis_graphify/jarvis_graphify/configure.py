@@ -20,7 +20,7 @@ import sys
 from pathlib import Path
 
 from .config import (create_settings, set_settings_mode, update_llm_settings,
-                     update_embeddings_settings)
+                     update_embeddings_settings, set_scan_concurrency)
 from .modes import MODES, confirm_ai_mode, install_mode
 from .server import save_server_config
 from .embeddings import ensure_ollama_ready, DEFAULT_OLLAMA_EMBED_MODEL, DEFAULT_OLLAMA_URL
@@ -113,9 +113,20 @@ def run_configure(root: Path, mode: str | None = None, backend: str | None = Non
                   embedding_model: str | None = None,
                   embedding_provider: str = "ollama",
                   embedding_url: str | None = None,
-                  embedding_key: str | None = None) -> int:
+                  embedding_key: str | None = None,
+                  concurrency: int | None = None) -> int:
     """The full configure flow (interactive where values are missing)."""
     tty = sys.stdin.isatty()
+
+    # --concurrency: set the scan thread-pool size and return (standalone) unless
+    # combined with other configure flags in the same invocation.
+    if concurrency is not None:
+        p = set_scan_concurrency(root, concurrency, global_scope=global_scope)
+        print(f"✓ scan concurrency set to {max(1, int(concurrency))} → {p}"
+              + ("   (GLOBAL — applies to every project without its own config)"
+                 if global_scope else ""))
+        if mode is None and backend is None and embedding_model is None:
+            return 0
 
     # --embedding-model: set up semantic-search embeddings and return (standalone).
     if embedding_model is not None:

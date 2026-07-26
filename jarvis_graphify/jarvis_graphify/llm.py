@@ -62,6 +62,7 @@ def _call_jarvis_server(cfg: dict, prompt: str, system: str) -> str:
                 "model": cfg.get("model") or "jarvis-default",
                 "api_key": cfg.get("api_key", ""),
                 "ssl_verify": cfg.get("ssl_verify", True),
+                "timeout": cfg.get("timeout", 60),
             },
             prompt, system,
         )
@@ -85,6 +86,7 @@ def _call_ollama(cfg: dict, prompt: str, system: str) -> str:
       base_url   — Ollama server URL (default: http://127.0.0.1:11434)
       model      — model name as shown in `ollama list`
       ssl_verify — set false for self-signed TLS certs (default: true)
+      timeout    — seconds per request (default: 60; raise for slow self-hosted models)
     """
     base_url = cfg.get("base_url", "http://127.0.0.1:11434").rstrip("/")
     model = cfg["model"]
@@ -103,7 +105,7 @@ def _call_ollama(cfg: dict, prompt: str, system: str) -> str:
         method="POST",
     )
     try:
-        with urllib.request.urlopen(req, timeout=int(cfg.get("timeout", 300)), context=ssl_ctx) as resp:
+        with urllib.request.urlopen(req, timeout=int(cfg.get("timeout", 60)), context=ssl_ctx) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
         if exc.code == 404:
@@ -139,6 +141,7 @@ def _call_litellm(cfg: dict, prompt: str, system: str) -> str:
       api_key     — API key / bearer token (or set via api_key_env)
       api_key_env — env var name to read the key from (e.g. "OPENROUTER_API_KEY")
       ssl_verify  — set false for self-signed/corporate TLS certs (default: true)
+      timeout     — seconds per request (default: 60; raise for slow self-hosted models)
     """
     base_url = cfg.get("base_url", "").rstrip("/")
     model = cfg["model"]
@@ -164,7 +167,7 @@ def _call_litellm(cfg: dict, prompt: str, system: str) -> str:
     url = f"{base_url}/chat/completions" if base_url else "https://api.openai.com/v1/chat/completions"
     req = urllib.request.Request(url, data=payload, headers=headers, method="POST")
     try:
-        with urllib.request.urlopen(req, timeout=int(cfg.get("timeout", 300)), context=ssl_ctx) as resp:
+        with urllib.request.urlopen(req, timeout=int(cfg.get("timeout", 60)), context=ssl_ctx) as resp:
             raw = resp.read()
     except urllib.error.HTTPError as exc:
         body = exc.read().decode(errors="replace")

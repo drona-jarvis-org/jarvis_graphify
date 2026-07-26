@@ -6,7 +6,8 @@ import sys
 from pathlib import Path
 
 from . import __version__
-from .config import load_gate_config, create_settings, load_exclusions, load_settings_mode
+from .config import (load_gate_config, create_settings, load_exclusions, load_settings_mode,
+                    load_scan_settings)
 from .scanner import scan_directory
 from .enricher import enrich_nodes, preflight_llm, attach_neighbor_context
 from .cli_enricher import find_cli, enrich_nodes_via_cli
@@ -59,6 +60,7 @@ def _cmd_configure(args) -> int:
         embedding_provider=getattr(args, "embedding_provider", "ollama"),
         embedding_url=getattr(args, "embedding_url", None),
         embedding_key=getattr(args, "embedding_key", None),
+        concurrency=getattr(args, "concurrency", None),
     )
 
 
@@ -102,8 +104,10 @@ def _cmd_embed(args) -> int:
               file=sys.stderr)
         return 1
     graph = json.loads((out_dir / "graph.json").read_text(encoding="utf-8"))
-    print(f"Embedding {len(graph.get('nodes', []))} nodes from {out_dir/'graph.json'}…")
-    n = build_embeddings(graph.get("nodes", []), cfg, out_dir, verbose=True)
+    concurrency = load_scan_settings(root)["concurrency"]
+    print(f"Embedding {len(graph.get('nodes', []))} nodes from {out_dir/'graph.json'} "
+          f"({concurrency} in parallel)…")
+    n = build_embeddings(graph.get("nodes", []), cfg, out_dir, verbose=True, concurrency=concurrency)
     if n:
         print(f"✓ {n} vectors → {out_dir/EMB_FILE}  (semantic search is now ON for find/ask/MCP)")
         return 0
@@ -198,15 +202,16 @@ def _run_auto_integrate(root: Path, args) -> None:
 
 
 
-def _run_lib_intel(nodes, args) -> None:
+def _run_lib_intel(nodes, args, concurrency: int = 10) -> None:
     """EXPERIMENTAL — fetch latest version / age / OSV vulnerabilities for every
     library from PyPI / npm / OSV.dev. Skipped with --offline; silent when the
-    registries are unreachable."""
+    registries are unreachable. Libraries are looked up `concurrency` at a time."""
     if getattr(args, "offline", False):
         return
     print("\n[experimental] Live library intelligence (PyPI · npm · OSV.dev)…")
     try:
-        done = enrich_libraries_online(nodes, verbose=getattr(args, "verbose", False))
+        done = enrich_libraries_online(nodes, verbose=getattr(args, "verbose", False),
+                                       concurrency=concurrency)
         print(f"  {done} librar{'y' if done == 1 else 'ies'} enriched with latest version + known vulnerabilities"
               if done else "  no registry reachable — skipped (offline?)")
     except Exception as exc:
@@ -215,7 +220,8 @@ def _run_lib_intel(nodes, args) -> None:
 
 # ── shared output pipeline ────────────────────────────────────────────────────
 
-def _finalise_outputs(root: Path, out_dir: Path, graph: dict, scan_type: str):
+def _finalise_outputs(root: Path, out_dir: Path, graph: dict, scan_type: str,
+                      no_embedding: bool = False, concurrency: int = 10):
     """Version + metadata + render + snapshot + optional server push.
 
     Every finalised scan gets an incremented version (<project>_v<N>), its
@@ -234,14 +240,17 @@ def _finalise_outputs(root: Path, out_dir: Path, graph: dict, scan_type: str):
 
     # semantic index (best-effort; keyword search is the fallback)
     emb_path = out_dir / EMB_FILE
-    try:
-        from .config import load_gate_config as _lgc
-        _cfg = _lgc(root)
-        n_vec = build_embeddings(graph.get("nodes", []), _cfg, out_dir)
-        if n_vec:
-            print(f"  embeddings             → {emb_path}  ({n_vec} vectors, semantic search on)")
-    except Exception:
-        pass
+    if no_embedding:
+        print("  embeddings             → skipped (--no-embedding)")
+    else:
+        try:
+            from .config import load_gate_config as _lgc
+            _cfg = _lgc(root)
+            n_vec = build_embeddings(graph.get("nodes", []), _cfg, out_dir, concurrency=concurrency)
+            if n_vec:
+                print(f"  embeddings             → {emb_path}  ({n_vec} vectors, semantic search on)")
+        except Exception:
+            pass
 
     _snap = [json_path, html_path, md_path, fb_path]
     if emb_path.exists():
@@ -301,12 +310,13 @@ def _cmd_scan(args) -> int:
     print(f"  output   : {out_dir}")
 
     exclusions = load_exclusions(root)
+    concurrency = load_scan_settings(root)["concurrency"]
 
     # ── 1. Scan ──────────────────────────────────────────────────────────────
     print("\n[1/3] Scanning codebase…")
     result = scan_directory(root, exclusions=exclusions)
     attach_neighbor_context(result)
-    _run_lib_intel(result.nodes, args)
+    _run_lib_intel(result.nodes, args, concurrency=concurrency)
     n_code  = sum(1 for n in result.nodes if n.kind != "import")
     n_libs  = sum(1 for n in result.nodes if n.kind == "import")
     n_eps   = sum(1 for n in result.nodes if n.is_entry_point)
@@ -366,8 +376,10 @@ def _cmd_scan(args) -> int:
                 print(f"    {err}", file=sys.stderr)
                 print("    Fix with:  jarvis-graphify configure", file=sys.stderr)
             else:
-                print(f"  ✓ backend healthy — enriching {len(result.nodes)} nodes…")
-                enrich_nodes(result.nodes, config, verbose=args.verbose, exclusions=exclusions)
+                print(f"  ✓ backend healthy — enriching {len(result.nodes)} nodes "
+                      f"({concurrency} in parallel)…")
+                enrich_nodes(result.nodes, config, verbose=args.verbose, exclusions=exclusions,
+                            concurrency=concurrency)
                 failed = sum(1 for n in result.nodes if getattr(n, "enrich_error", ""))
                 ok     = len(result.nodes) - failed
                 print(f"  enriched {ok} nodes" + (f" · {failed} failed" if failed else ""))
@@ -381,7 +393,9 @@ def _cmd_scan(args) -> int:
 
     n_sensitive = len(graph.get("sensitive_files", []))
     if enriched:
-        _finalise_outputs(root, out_dir, graph, scan_type="scan")
+        _finalise_outputs(root, out_dir, graph, scan_type="scan",
+                          no_embedding=getattr(args, "no_embedding", False),
+                          concurrency=concurrency)
     else:
         _write_intermediate(root, out_dir, graph)
 
@@ -451,15 +465,17 @@ def _cmd_update(args) -> int:
             return 1
 
     exclusions = load_exclusions(root)
+    concurrency = load_scan_settings(root)["concurrency"]
 
     result, changed_files, n_enriched = update_graph(
         root, out_dir, config, exclusions,
         verbose=args.verbose,
         force_libraries=args.force_libraries,
         enrich=not args.no_enrich and not use_cli,
+        concurrency=concurrency,
     )
     attach_neighbor_context(result)
-    _run_lib_intel(result.nodes, args)
+    _run_lib_intel(result.nodes, args, concurrency=concurrency)
 
     n_reused = len(result.nodes) - n_enriched
     n_eps = sum(1 for n in result.nodes if n.is_entry_point)
@@ -508,7 +524,9 @@ def _cmd_update(args) -> int:
     if args.no_enrich:
         _write_intermediate(root, out_dir, graph)
     else:
-        _finalise_outputs(root, out_dir, graph, scan_type="update")
+        _finalise_outputs(root, out_dir, graph, scan_type="update",
+                          no_embedding=getattr(args, "no_embedding", False),
+                          concurrency=concurrency)
         print(f"\n  {n_enriched} nodes updated · {n_reused} reused")
 
     # ── Auto-integrate: inject always-apply rules into Cursor / Claude / Codex ─
@@ -545,14 +563,17 @@ def _cmd_render(args) -> int:
         print(f"error: graph.json is not valid JSON — {exc}", file=sys.stderr)
         return 1
 
+    concurrency = load_scan_settings(root)["concurrency"]
     graph.pop("scan_meta", None)  # re-stamped by _finalise_outputs
-    _run_lib_intel(graph.get("nodes", []), args)
+    _run_lib_intel(graph.get("nodes", []), args, concurrency=concurrency)
     n_empty = sum(1 for n in graph.get("nodes", [])
                   if not n.get("summary") and n.get("kind") not in ("project", "package"))
     if n_empty:
         print(f"  ⚠ {n_empty} node(s) still have empty summaries")
 
-    _finalise_outputs(root, out_dir, graph, scan_type="render")
+    _finalise_outputs(root, out_dir, graph, scan_type="render",
+                      no_embedding=getattr(args, "no_embedding", False),
+                      concurrency=concurrency)
     _run_auto_integrate(root, args)
 
     print("\nDone.")
@@ -642,6 +663,9 @@ def main(argv: list[str] | None = None) -> int:
                            help="Embeddings endpoint URL (defaults: ollama http://127.0.0.1:11434)")
         p_cfg.add_argument("--embedding-key", dest="embedding_key", default=None,
                            help="Embeddings API key (for jarvis_server / openai providers)")
+        p_cfg.add_argument("--concurrency", dest="concurrency", type=int, default=None,
+                           help="Nodes/libraries enriched in parallel per batch (default: 10). "
+                                "Higher = faster scans, more concurrent load on your LLM backend.")
 
     # ── scan (default) ───────────────────────────────────────────────────────
     p_scan = sub.add_parser("scan", help="Scan and analyse a codebase (default command)")
@@ -662,6 +686,9 @@ def main(argv: list[str] | None = None) -> int:
                           help="Re-enrich library summaries even if unchanged")
     p_update.add_argument("--no-integrate", action="store_true",
                           help="Don't refresh existing Cursor / Claude / Codex rules (missing ones are still created)")
+    p_update.add_argument("--no-embedding", action="store_true",
+                          help="Skip building semantic-search embeddings even if an embedding model is configured "
+                               "(build them later, standalone, with:  jarvis-graphify embed)")
     p_update.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")
 
     # ── render ───────────────────────────────────────────────────────────────
@@ -675,6 +702,9 @@ def main(argv: list[str] | None = None) -> int:
                           help="Skip the experimental live library intelligence")
     p_render.add_argument("--no-integrate", action="store_true",
                           help="Don't refresh existing Cursor / Claude / Codex rules (missing ones are still created)")
+    p_render.add_argument("--no-embedding", action="store_true",
+                          help="Skip building semantic-search embeddings even if an embedding model is configured "
+                               "(build them later, standalone, with:  jarvis-graphify embed)")
 
     # ── server-config ────────────────────────────────────────────────────────
     p_srv = sub.add_parser(
@@ -969,6 +999,9 @@ def _add_scan_args(p: argparse.ArgumentParser) -> None:
                    help="Skip the experimental live library intelligence (PyPI/npm/OSV.dev)")
     p.add_argument("--no-integrate", action="store_true",
                    help="Don't refresh existing Cursor / Claude / Codex rules (missing ones are still created)")
+    p.add_argument("--no-embedding", action="store_true",
+                   help="Skip building semantic-search embeddings even if an embedding model is configured "
+                        "(build them later, standalone, with:  jarvis-graphify embed)")
     p.add_argument("--verbose", "-v", action="store_true", help="Show per-node progress")
 
 
