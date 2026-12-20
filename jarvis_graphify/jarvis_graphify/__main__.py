@@ -630,7 +630,27 @@ def _cmd_server_config(args) -> int:
 
 # ── entry ─────────────────────────────────────────────────────────────────────
 
+def _force_utf8_output() -> None:
+    """Make stdout/stderr UTF-8 so Windows consoles do not crash on output.
+
+    Every human-facing string in this tool uses box drawing, arrows and check
+    marks (─ → ✓ ·). A Windows console defaults to cp1252, which cannot encode
+    them, so `jarvis-graphify --help` died with UnicodeEncodeError before
+    printing anything useful. errors="replace" keeps a legacy console that
+    genuinely cannot render a glyph readable instead of fatal.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is None:
+            continue  # a redirected or wrapped stream — leave it alone
+        try:
+            reconfigure(encoding="utf-8", errors="replace")
+        except (ValueError, OSError):
+            pass  # already detached or not reconfigurable; not worth failing over
+
+
 def main(argv: list[str] | None = None) -> int:
+    _force_utf8_output()
     parser = argparse.ArgumentParser(
         prog="jarvis-graphify",
         description="Enriched code knowledge graph — summaries, entry points, sensitive data detection.",

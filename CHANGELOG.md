@@ -64,6 +64,11 @@ keeps working exactly as before, and every default is unchanged.
 
 ### Fixed
 
+- **`jarvis-graphify --help` crashed on Windows.** The help text contains `→`,
+  which a cp1252 console cannot encode, so the command died with a
+  `UnicodeEncodeError` before printing anything. stdout and stderr are now
+  reconfigured to UTF-8 at startup, with `errors="replace"` so a console that
+  genuinely cannot render a glyph degrades instead of failing.
 - `jarvis-graphify-out` was hardcoded in three modules, so overriding it in
   one place left the others writing to the old location.
 - A non-numeric `concurrency` in `settings.json` could propagate into

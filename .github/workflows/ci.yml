@@ -22,11 +22,19 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        # 3.9 is our declared floor. ubuntu-latest (26.04) no longer ships a
+        # 3.9 build, so the floor is pinned to 22.04 where it still exists.
         os: [ubuntu-latest, macos-latest, windows-latest]
-        python-version: ['3.9', '3.13']
+        python-version: ['3.13']
         include:
-          # The intermediate versions only need one platform to catch a
-          # syntax or stdlib-behaviour regression.
+          - os: ubuntu-22.04
+            python-version: '3.9'
+          - os: windows-latest
+            python-version: '3.9'
+          - os: macos-13          # x86_64; arm64 runners have no 3.9
+            python-version: '3.9'
+          # Intermediate versions only need one platform to catch a syntax or
+          # stdlib-behaviour regression.
           - os: ubuntu-latest
             python-version: '3.10'
           - os: ubuntu-latest
