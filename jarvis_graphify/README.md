@@ -103,7 +103,7 @@ source ~/.zshrc
 **Verify:**
 ```bash
 jarvis-graphify --version
-# jarvis-graphify 1.0.0
+# jarvis-graphify 1.3.0
 ```
 
 > **Via Homebrew** *(coming soon — formula is in `homebrew_jarvis_graphify/`)*
@@ -284,4 +284,4 @@ Just re-run `jarvis-graphify .` — it always does a fresh full scan.
 
 ## License
 
-MIT
+[MIT](LICENSE) © Abhijit Chaudhry

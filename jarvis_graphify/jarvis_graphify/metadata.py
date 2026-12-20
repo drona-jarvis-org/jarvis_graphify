@@ -4,6 +4,7 @@ Every scan appends an entry with an incremented version tag (<project>_v<N>) plu
 who/where/when details: machine user, machine IP, project path, scan datetime.
 """
 from __future__ import annotations
+
 import getpass
 import json
 import re

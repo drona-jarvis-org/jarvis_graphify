@@ -16,6 +16,7 @@ In claude/cursor/codex modes they return graph-only signals and defer generation
 to the brain itself. Generation logging happens only when backend == jarvis_server.
 """
 from __future__ import annotations
+
 import ast
 import json
 import re

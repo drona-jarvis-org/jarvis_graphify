@@ -4,16 +4,58 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarvis-graphify"
-version = "1.2.0"
-description = "Enriched code knowledge graph — working summaries per node + library vulnerability analysis"
+version = "1.3.0"
+description = "Enriched code knowledge graph — working summaries per node, library intelligence, and semantic search over your codebase"
 readme = "README.md"
 license = { file = "LICENSE" }
 requires-python = ">=3.9"
+authors = [{ name = "Abhijit Chaudhry" }]
+maintainers = [{ name = "Abhijit Chaudhry" }]
+keywords = [
+    "code-analysis",
+    "knowledge-graph",
+    "static-analysis",
+    "llm",
+    "developer-tools",
+    "code-understanding",
+    "mcp",
+    "semantic-search",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: MacOS",
+    "Operating System :: Microsoft :: Windows",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.9",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Documentation",
+    "Topic :: Software Development :: Quality Assurance",
+    "Typing :: Typed",
+]
+
+# The runtime deliberately depends on one third-party package. Everything else
+# — HTTP, JSON, concurrency, AST parsing, the HTML renderer — is standard
+# library, so the tool installs fast and runs behind restrictive proxies.
 dependencies = ["requests>=2.31.0"]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=7.4",
+    "ruff>=0.6",
+]
 
 [project.urls]
 Homepage = "https://github.com/drona-jarvis-org/jarvis_graphify"
 Repository = "https://github.com/drona-jarvis-org/jarvis_graphify"
+Issues = "https://github.com/drona-jarvis-org/jarvis_graphify/issues"
+Changelog = "https://github.com/drona-jarvis-org/jarvis_graphify/blob/main/CHANGELOG.md"
+Documentation = "https://github.com/drona-jarvis-org/jarvis_graphify#readme"
 
 [project.scripts]
 jarvis-graphify = "jarvis_graphify.__main__:main"
@@ -24,3 +66,24 @@ include = ["jarvis_graphify*"]
 
 [tool.setuptools.package-data]
 jarvis_graphify = ["skill.md", "vis-network.min.js"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.ruff]
+line-length = 110
+target-version = "py39"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B"]
+# E501: long lines are overwhelmingly prompt strings and explanatory comments,
+#       where wrapping hurts readability more than the length does.
+# B008:  argparse/Path defaults in signatures are intentional here.
+ignore = ["E501", "B008"]
+
+[tool.ruff.lint.per-file-ignores]
+# The MCP tool dispatch is an aligned one-line-per-tool table. Splitting each
+# `if name == "x": return ...` across two lines makes it markedly harder to
+# scan, which is the whole point of writing it that way.
+"jarvis_graphify/mcp_server.py" = ["E701"]

@@ -1,38 +1,48 @@
 """jarvis-graphify CLI"""
 from __future__ import annotations
+
 import argparse
 import json
 import sys
 from pathlib import Path
 
-from . import __version__
-from .config import (load_gate_config, create_settings, load_exclusions, load_settings_mode,
-                    load_scan_settings)
-from .scanner import scan_directory
-from .enricher import enrich_nodes, preflight_llm, attach_neighbor_context
-from .cli_enricher import find_cli, enrich_nodes_via_cli
-from .lib_intel import enrich_libraries_online
-from .embeddings import build_embeddings, embed_text, EMB_FILE
-from .query import GraphIndex
-from . import mcp_server
-
-_CLI_HINTS = {"claude": "`claude` CLI", "cursor": "`cursor-agent` CLI", "codex": "`codex` CLI"}
+from . import __version__, env, mcp_server
+from .cli_enricher import enrich_nodes_via_cli, find_cli
+from .config import load_exclusions, load_gate_config, load_scan_settings, load_settings_mode
+from .configure import BACKENDS, run_configure
+from .embeddings import EMB_FILE, build_embeddings, embed_text
+from .enricher import attach_neighbor_context, enrich_nodes, preflight_llm
 from .graph_builder import build_graph
-from .renderer import (
-    write_graph_json, write_graph_html, write_graph_understanding, write_feedback_md,
-)
-from .integrator import run_integrate, ensure_integrations
-from .updater import update_graph
+from .integrator import ensure_integrations, run_integrate
+from .lib_intel import enrich_libraries_online
 from .metadata import (
-    META_FILE, load_project_meta, record_scan, scan_meta_block, snapshot_outputs,
-)
-from .server import (
-    save_server_config, load_server_config, clear_server_config, config_path, push_scan,
+    META_FILE,
+    load_project_meta,
+    record_scan,
+    scan_meta_block,
+    snapshot_outputs,
 )
 from .modes import MODES, ensure_mode_assets
-from .configure import BACKENDS, run_configure
+from .query import GraphIndex
+from .renderer import (
+    write_feedback_md,
+    write_graph_html,
+    write_graph_json,
+    write_graph_understanding,
+)
+from .scanner import scan_directory
+from .server import (
+    clear_server_config,
+    config_path,
+    load_server_config,
+    push_scan,
+    save_server_config,
+)
+from .updater import update_graph
 
-OUT_DIR = "jarvis-graphify-out"
+_CLI_HINTS = {"claude": "`claude` CLI", "cursor": "`cursor-agent` CLI", "codex": "`codex` CLI"}
+
+OUT_DIR = env.out_dir_name()  # JARVIS_GRAPHIFY_OUT_DIR
 
 _INTEGRATE_LABELS = {
     "cursor": ".cursor/rules/jarvis-graphify.mdc",
@@ -347,7 +357,7 @@ def _cmd_scan(args) -> int:
             if mode == "claude":
                 print("      Run the /jarvis-graphify-scan skill in Claude Code, or:")
             print("      fill the empty summaries in graph.json, then:  jarvis-graphify render .")
-            print(f"      (install the CLI to make `jarvis-graphify .` fully automatic)")
+            print("      (install the CLI to make `jarvis-graphify .` fully automatic)")
     else:
         try:
             config = load_gate_config(root)
@@ -405,7 +415,7 @@ def _cmd_scan(args) -> int:
     if n_sensitive:
         print(f"  ⚠ sensitive  : {n_sensitive} file(s) with hardcoded credentials / PII detected")
     else:
-        print(f"  sensitive    : 0 ✓")
+        print("  sensitive    : 0 ✓")
 
     # ── Auto-integrate: inject always-apply rules into Cursor / Claude / Codex ─
     _run_auto_integrate(root, args)
@@ -747,6 +757,12 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp.add_argument("path", nargs="?", default=".", help="Project directory (default: .)")
     p_mcp.add_argument("--out", default=None, help="Output directory (default: <path>/jarvis-graphify-out)")
 
+    # ── env ──────────────────────────────────────────────────────────────────
+    sub.add_parser(
+        "env",
+        help="Show every JARVIS_GRAPHIFY_* variable, its meaning and default",
+    )
+
     # ── ask ──────────────────────────────────────────────────────────────────
     p_ask = sub.add_parser(
         "ask", help="Answer a question from the graph — no source reading (semantic + structural)",
@@ -812,7 +828,8 @@ def main(argv: list[str] | None = None) -> int:
 
     # If the first meaningful argument isn't a known subcommand, default to "scan"
     _SUBCOMMANDS = {"setup", "configure", "scan", "integrate", "update", "render",
-                    "server-config", "serve-mcp", "ask", "find", "assess", "draft", "embed", "render-html"}
+                    "server-config", "serve-mcp", "ask", "find", "assess", "draft", "embed",
+                    "render-html", "env"}
     _TOP_FLAGS   = {"--version", "--help", "-h"}
     first = next((a for a in argv_list if not a.startswith("-")), None)
     has_top_flag = bool(set(argv_list) & _TOP_FLAGS)
@@ -839,6 +856,9 @@ def main(argv: list[str] | None = None) -> int:
         return _cmd_integrate(args)
     if args.command == "serve-mcp":
         return _cmd_serve_mcp(args)
+    if args.command == "env":
+        print(env.describe())
+        return 0
     if args.command == "ask":
         return _cmd_ask(args)
     if args.command == "find":

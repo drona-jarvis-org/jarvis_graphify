@@ -12,6 +12,7 @@ Every answer is small and JSON-serialisable so an AI agent spends ~200 tokens,
 not 20k, and gets a provably-correct result instead of a grep guess.
 """
 from __future__ import annotations
+
 import json
 import math
 from pathlib import Path
@@ -37,7 +38,7 @@ class GraphIndex:
 
     # ── loading ────────────────────────────────────────────────────────────
     @classmethod
-    def load(cls, out_dir: Path) -> "GraphIndex":
+    def load(cls, out_dir: Path) -> GraphIndex:
         graph = json.loads((out_dir / "graph.json").read_text(encoding="utf-8"))
         emb_path = out_dir / "graph_embeddings.json"
         emb = None

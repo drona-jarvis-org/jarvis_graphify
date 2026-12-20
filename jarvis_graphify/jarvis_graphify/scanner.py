@@ -1,11 +1,13 @@
 """Code entity scanner — extracts functions, classes, methods, and imports from source files."""
 from __future__ import annotations
+
 import ast
 import fnmatch
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
+
 from .sensitive import scan_file_for_sensitive, summarise_findings
 
 NodeKind = Literal["function", "class", "method", "import", "file", "package", "project"]
@@ -247,7 +249,6 @@ def _scan_python(path: Path, root: Path, result: ScanResult, exclusions: dict | 
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     meth_id = _safe_id(stem, node.name, item.name)
                     msnippet = source.splitlines()[item.lineno - 1] if item.lineno <= len(source.splitlines()) else ""
-                    args = [a.arg for a in item.args.args]
                     result.nodes.append(CodeNode(
                         id=meth_id, label=f"{node.name}.{item.name}()",
                         kind="method", file=rel, line=item.lineno,

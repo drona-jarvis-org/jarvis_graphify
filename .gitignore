@@ -41,3 +41,6 @@ htmlcov/
 *.pem
 *.key
 cursor_gate_config.json
+
+# Test / build scratch
+/tmp/

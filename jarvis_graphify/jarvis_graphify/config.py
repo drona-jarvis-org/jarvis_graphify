@@ -1,10 +1,21 @@
-"""Load LLM config from jarvis-graphify-in/settings.json (or legacy cursor_gate_config.json)."""
+"""Load LLM config from jarvis-graphify-in/settings.json (or legacy cursor_gate_config.json).
+
+Resolution order for every value, highest first:
+  1. JARVIS_GRAPHIFY_* environment variable   (see env.py)
+  2. <project>/jarvis-graphify-in/settings.json
+  3. ~/.jarvis-graphify/settings.json
+  4. built-in default
+"""
 from __future__ import annotations
+
 import json
 from pathlib import Path
 
-# Primary: new standard location
-_SETTINGS_DIR  = "jarvis-graphify-in"
+from . import env
+
+# Primary: new standard location. The directory name is overridable so a scan
+# can keep its config somewhere other than the repo it is scanning.
+_SETTINGS_DIR  = env.in_dir_name()
 _SETTINGS_FILE = "settings.json"
 
 # Fallback: legacy IDE config locations (backward compat with existing jarvis users)
@@ -32,76 +43,105 @@ def load_gate_config(start: Path | None = None) -> dict:
     """
     root = (start or Path.cwd()).resolve()
 
+    # ── 0. Explicit path: JARVIS_GRAPHIFY_SETTINGS ────────────────────────
+    explicit = env.settings_file()
+    if explicit is not None:
+        if not explicit.exists():
+            raise FileNotFoundError(
+                f"JARVIS_GRAPHIFY_SETTINGS points at {explicit}, which does not exist."
+            )
+        raw = json.loads(explicit.read_text(encoding="utf-8"))
+        return env.apply_llm_overrides(raw.get("llm", raw))
+
     # ── 1. Primary: jarvis-graphify-in/settings.json ──────────────────────
     for candidate in [root, *root.parents]:
         p = candidate / _SETTINGS_DIR / _SETTINGS_FILE
         if p.exists():
             raw = json.loads(p.read_text(encoding="utf-8"))
             # settings.json wraps LLM config under "llm" key
-            return raw.get("llm", raw)
+            return env.apply_llm_overrides(raw.get("llm", raw))
 
     # ── 2. Fallback: legacy cursor_gate_config.json ────────────────────────
     for candidate in [root, *root.parents]:
         for ide_dir in _LEGACY_DIRS:
             p = candidate / ide_dir / _LEGACY_FILE
             if p.exists():
-                return json.loads(p.read_text(encoding="utf-8"))
+                return env.apply_llm_overrides(json.loads(p.read_text(encoding="utf-8")))
         p = candidate / _LEGACY_FILE
         if p.exists():
-            return json.loads(p.read_text(encoding="utf-8"))
+            return env.apply_llm_overrides(json.loads(p.read_text(encoding="utf-8")))
 
     # ── 3. Global fallback: ~/.jarvis-graphify/settings.json ──────────────
     if GLOBAL_SETTINGS.exists():
         raw = _read_json(GLOBAL_SETTINGS)
         if raw is not None:
-            return raw.get("llm", raw)
+            return env.apply_llm_overrides(raw.get("llm", raw))
+
+    # ── 4. No file anywhere: env vars alone can still describe a backend ──
+    # This is what makes a containerised or CI run possible with no config
+    # file and no credentials written to disk.
+    if env.has_llm_env():
+        return env.llm_config_from_env()
 
     raise FileNotFoundError(
         "No LLM config found. Run:  jarvis-graphify configure           (this project)\n"
-        "                or:  jarvis-graphify configure --global  (all projects)"
+        "                or:  jarvis-graphify configure --global  (all projects)\n"
+        "                or set JARVIS_GRAPHIFY_BACKEND and friends "
+        "(jarvis-graphify env)"
     )
 
 
 def load_settings_mode(start: Path | None = None) -> str:
     """Return the configured mode (custom_intelligence / claude / cursor / codex).
     Defaults to custom_intelligence when unset or unreadable."""
+    override = env.env_str("MODE")
+    if override:
+        return override
+
     root = (start or Path.cwd()).resolve()
     for candidate in [root, *root.parents]:
         p = candidate / _SETTINGS_DIR / _SETTINGS_FILE
         if p.exists():
             try:
-                return json.loads(p.read_text(encoding="utf-8")).get("mode", "custom_intelligence")
+                return json.loads(p.read_text(encoding="utf-8")).get("mode", env.DEFAULT_MODE)
             except Exception:
-                return "custom_intelligence"
+                return env.DEFAULT_MODE
     if GLOBAL_SETTINGS.exists():
         raw = _read_json(GLOBAL_SETTINGS) or {}
-        return raw.get("mode", "custom_intelligence")
-    return "custom_intelligence"
+        return raw.get("mode", env.DEFAULT_MODE)
+    return env.DEFAULT_MODE
 
 
-_DEFAULT_CONCURRENCY = 10
+_DEFAULT_CONCURRENCY = env.DEFAULT_CONCURRENCY
 
 
 def load_scan_settings(start: Path | None = None) -> dict:
     """Load the 'scan' section from settings.json (project first, then global).
-    Returns defaults ({'concurrency': 10}) when unset — never raises."""
+
+    JARVIS_GRAPHIFY_CONCURRENCY overrides both. Never raises — a bad value
+    anywhere falls back to the default rather than aborting a scan.
+    """
+    override = env.env_int("CONCURRENCY")
+    if override is not None:
+        return {"concurrency": max(1, override)}
+
+    def _concurrency_of(raw: dict) -> dict:
+        try:
+            scan = raw.get("scan", {})
+            return {"concurrency": max(1, int(scan.get("concurrency", _DEFAULT_CONCURRENCY)))}
+        except Exception:
+            return {"concurrency": _DEFAULT_CONCURRENCY}
+
     root = (start or Path.cwd()).resolve()
     for candidate in [root, *root.parents]:
         p = candidate / _SETTINGS_DIR / _SETTINGS_FILE
         if p.exists():
             try:
-                raw = json.loads(p.read_text(encoding="utf-8"))
-                scan = raw.get("scan", {})
-                return {"concurrency": int(scan.get("concurrency", _DEFAULT_CONCURRENCY))}
+                return _concurrency_of(json.loads(p.read_text(encoding="utf-8")))
             except Exception:
                 return {"concurrency": _DEFAULT_CONCURRENCY}
     if GLOBAL_SETTINGS.exists():
-        raw = _read_json(GLOBAL_SETTINGS) or {}
-        scan = raw.get("scan", {})
-        try:
-            return {"concurrency": int(scan.get("concurrency", _DEFAULT_CONCURRENCY))}
-        except Exception:
-            return {"concurrency": _DEFAULT_CONCURRENCY}
+        return _concurrency_of(_read_json(GLOBAL_SETTINGS) or {})
     return {"concurrency": _DEFAULT_CONCURRENCY}
 
 

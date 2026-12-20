@@ -7,6 +7,7 @@ Library nodes are enriched entirely via the configured LLM backend in enricher.p
 which covers: WHAT / WHY / IMPACT / DECAY rating / known CVEs from training data.
 """
 from __future__ import annotations
+
 from .scanner import CodeNode
 
 

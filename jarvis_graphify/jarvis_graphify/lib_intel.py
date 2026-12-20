@@ -5,11 +5,16 @@ For every library node the scanner found, query public registries:
   · npm   (registry.npmjs.org) — latest version + release dates  (JS/TS imports)
   · OSV   (api.osv.dev)        — known vulnerabilities and the version they are fixed in
 
+All three endpoints are overridable (JARVIS_GRAPHIFY_PYPI_URL / _NPM_URL /
+_OSV_URL) so the scan can be pointed at an internal mirror, and
+JARVIS_GRAPHIFY_OFFLINE turns the whole stage off.
+
 Results are stored on each import node as `lib_meta` and rendered in graph.html
 and graph_understanding.md. Fully optional: short timeouts, silent per-library
 fallback when offline, and `--offline` disables it entirely.
 """
 from __future__ import annotations
+
 import json
 import ssl
 import sys
@@ -18,8 +23,10 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
-_TIMEOUT = 6  # seconds per request — never let a registry stall the scan
-DEFAULT_CONCURRENCY = 10  # libraries looked up in parallel; see config.load_scan_settings
+from . import env
+
+_TIMEOUT = env.env_int("REGISTRY_TIMEOUT") or 6  # seconds per request — never let a registry stall the scan
+DEFAULT_CONCURRENCY = env.DEFAULT_CONCURRENCY  # libraries looked up in parallel; see config.load_scan_settings
 
 _ECOSYSTEM_BY_EXT = {
     ".py": "PyPI",
@@ -40,6 +47,10 @@ def _unverified_ctx() -> ssl.SSLContext:
 
 
 def _get_json(url: str, payload: dict | None = None) -> dict | None:
+    # JARVIS_GRAPHIFY_OFFLINE short-circuits every lookup. On an air-gapped
+    # build each call would otherwise burn the full timeout before failing.
+    if env.offline():
+        return None
     data = json.dumps(payload).encode() if payload is not None else None
     req = urllib.request.Request(
         url, data=data, method="POST" if data else "GET",
@@ -72,7 +83,7 @@ def _age_years(iso: str) -> float | None:
 # ── Registry lookups ──────────────────────────────────────────────────────────
 
 def _pypi(name: str) -> dict:
-    data = _get_json(f"https://pypi.org/pypi/{name}/json")
+    data = _get_json(f"{env.pypi_url()}/{name}/json")
     if not data:
         return {}
     info = data.get("info", {})
@@ -91,7 +102,7 @@ def _pypi(name: str) -> dict:
 
 
 def _npm(name: str) -> dict:
-    data = _get_json(f"https://registry.npmjs.org/{name}")
+    data = _get_json(f"{env.npm_url()}/{name}")
     if not data:
         return {}
     latest = (data.get("dist-tags") or {}).get("latest", "")
@@ -108,7 +119,7 @@ def _npm(name: str) -> dict:
 
 
 def _osv(name: str, ecosystem: str) -> dict:
-    data = _get_json("https://api.osv.dev/v1/query",
+    data = _get_json(env.osv_url(),
                      {"package": {"name": name, "ecosystem": ecosystem}})
     if not data or not data.get("vulns"):
         return {"osv_vuln_count": 0, "osv_vulns": []}

@@ -1,9 +1,16 @@
 # jarvis-graphify
 
+[![CI](https://github.com/drona-jarvis-org/jarvis_graphify/actions/workflows/ci.yml/badge.svg)](https://github.com/drona-jarvis-org/jarvis_graphify/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Python 3.9+](https://img.shields.io/badge/python-3.9%2B-blue.svg)](https://www.python.org/downloads/)
+[![PRs welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
+
 > **Enriched code knowledge graph** — point it at any codebase and get an interactive graph where every node has a working summary, every library has a threat profile, and every sensitive file is flagged.
 > AI coding tools (Cursor, Claude Code, Codex) are wired in automatically — they read the graph first, cutting token usage by **10–50×** on every project query.
 
-![jarvis-graphify interactive graph](docs/assets/graph-ui.png)
+<!-- Screenshots: drop graph-ui.png into docs/assets/ and restore the image
+     link here. Generate one with:
+       jarvis-graphify . --no-enrich && open jarvis-graphify-out/graph.html -->
 
 ---
 
@@ -19,18 +26,6 @@ With the graph, it reads one pre-computed file (`graph_understanding.md`) and go
 |----------|---------------|-----------|
 | **With jarvis-graphify graph** | graph_understanding.md + 2 targeted files | ~$0.37 for 1M tokens |
 | Without graph (raw source exploration) | 25+ files browsed | ~$0.58 for 1.7M tokens |
-
-![Claude Code using graph files](docs/assets/claude-with-graph.png)
-*Claude Code with graph loaded — pinpoints exactly which files handle anonymisation in 2 searches*
-
-![Cursor without graph](docs/assets/cursor-without-graph.png)
-*Same question without graph — explores 25+ files speculatively*
-
-![Claude billing showing low cost](docs/assets/billing.png)
-*Real billing: a full codebase scan + repeated queries costs under $1*
-
-> **Copy your 4 screenshots to `docs/assets/` with these names:**
-> `graph-ui.png`, `claude-with-graph.png`, `cursor-without-graph.png`, `billing.png`
 
 ---
 
@@ -173,6 +168,59 @@ jarvis-graphify .
 open jarvis-graphify-out/graph.html     # macOS
 xdg-open jarvis-graphify-out/graph.html # Linux
 ```
+
+---
+
+## Configuration
+
+Three ways to configure anything, highest priority first:
+
+```
+1. JARVIS_GRAPHIFY_* environment variable
+2. <project>/jarvis-graphify-in/settings.json     ← jarvis-graphify configure
+3. ~/.jarvis-graphify/settings.json               ← jarvis-graphify configure --global
+4. built-in default
+```
+
+Nothing is hardcoded above that chain. To see the whole surface, including
+which variables are live in your shell:
+
+```bash
+jarvis-graphify env
+```
+
+**Run with no config file at all** — the CI and container case, where you do
+not want a key written to disk:
+
+```bash
+export JARVIS_GRAPHIFY_BACKEND=litellm
+export JARVIS_GRAPHIFY_URL=https://api.openai.com/v1
+export JARVIS_GRAPHIFY_API_KEY="$OPENAI_API_KEY"
+export JARVIS_GRAPHIFY_MODEL=gpt-4o-mini
+jarvis-graphify .
+```
+
+**Override one value for a single run**, leaving your config untouched:
+
+```bash
+JARVIS_GRAPHIFY_CONCURRENCY=2 jarvis-graphify .     # ease off a rate-limited endpoint
+```
+
+**Air-gapped or offline** — no LLM, no registry calls, no outbound traffic:
+
+```bash
+JARVIS_GRAPHIFY_OFFLINE=true jarvis-graphify . --no-enrich --no-embedding
+```
+
+**Behind a corporate proxy** with an internal mirror:
+
+```bash
+export JARVIS_GRAPHIFY_PYPI_URL=https://nexus.corp.internal/repository/pypi
+export JARVIS_GRAPHIFY_SSL_VERIFY=false
+```
+
+Full table of every variable, the `settings.json` schema and the exclusion
+rules: **[docs/CONFIGURATION.md](docs/CONFIGURATION.md)**.
 
 ---
 
@@ -514,6 +562,16 @@ jarvis-graphify integrate --claude       # Claude Code  → CLAUDE.md
 jarvis-graphify integrate --codex        # Codex / OpenAI Agents → AGENTS.md
 ```
 
+### `jarvis-graphify env` — show the configuration surface
+
+Prints every `JARVIS_GRAPHIFY_*` variable, what it sets, its default, and
+marks the ones currently set in your shell. Names and defaults only — never
+values, so the output is safe to paste into an issue.
+
+```bash
+jarvis-graphify env
+```
+
 ### Misc
 
 ```bash
@@ -789,181 +847,74 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 
 ## Changelog
 
-### v1.2.0 (refresh) — Parallel scanning: ~10x faster enrichment, library intel, and embeddings
+See [CHANGELOG.md](CHANGELOG.md) for the full history.
 
-**Concurrency (the big one)**
-- LLM enrichment, library vulnerability lookups (PyPI/npm/OSV.dev), and embeddings
-  were all strictly sequential — one network call at a time. Now they run in a thread
-  pool of **10 workers by default**, configurable per-project or machine-wide:
-  `jarvis-graphify configure --concurrency 20 [--global]` → stored as
-  `settings.json → scan.concurrency`
-- Verified locally: an 8-file test project against a mock backend went from 34.4s
-  (concurrency=1) to 5.2s (concurrency=10) — a ~6.6× speedup with identical output;
-  gains scale further with node count and worker count
-
-**Timeout / retry tuning**
-- Default per-request LLM timeout lowered from 300s to **60s** (`timeout` in the
-  backend's `settings.json` block — raise it back up for slow local models) so one
-  stuck node can no longer stall a scan for up to 15 minutes
-- Retry backoff tightened (2s/4s vs 3s/6s, +5s vs +10s on a 429) since a slow node
-  no longer blocks the rest of the batch
-
-**`--no-embedding` flag**
-- `jarvis-graphify .` / `update` / `render` now accept `--no-embedding` to skip
-  building semantic-search vectors for a single run even when an embedding model is
-  configured
-- `jarvis-graphify embed` remains the standalone way to (re)build the semantic index
-  alone, after enrichment is already done — e.g. the first time you turn embeddings
-  on for an already-scanned project
-
-### v1.2.0 — Setup modes, guided configure, versioned scans, scan metadata, Jarvis server push
-
-**Graph intelligence upgrades**
-- Real **call-graph extraction** (Python AST): `calls` edges connect functions/methods/classes across files
-- **Entry → exit flows**: exit points (terminal code) detected and shown alongside entry points; Flow tab walks entry→exit step by step
-- **Project-structure hierarchy**: project → packages/folders → files → entities as first-class graph nodes; 🗂 Structure tree in the HTML and an ASCII project tree in graph_understanding.md
-- **Per-node connections with reasons**: every node lists "called/referenced by" and "calls/uses" with a why for each edge (both directions), in graph.json, the report, and the HTML sidebar
-- `.env` files always flagged sensitive (by nature), even when no secret pattern matches; local packages no longer misdetected as third-party libraries
-- Library VULNERABILITIES never answer just "not known" — specific CVEs or inherent risk classes + "verify against OSV.dev"
-- Summaries upgraded to contribution grade: inputs/outputs, side effects, dependent flows named — with caller/callee context fed into every prompt
-- HTML UI overhaul: top toolbar (fit/zoom/physics), entry/exit/sensitive chips, Details · Flow · Structure tabs, connection cards with reasons, smooth scroll/zoom/keyboard navigation
-
-**Uniform structured sections on EVERY node (folders included)**
-- Every node — project, folder/package, file, class, function, method, library — carries
-  the same separate sections: **WHAT** (short detail), **WHY** (why it exists in the project),
-  **IMPACT** (what breaks + rough % of code affected, measured), **VULNERABILITIES**
-  (of the node itself — never blank), plus EXTEND for code and DECAY for libraries
-- Stored as a structured `sections` object per node in `graph.json` AND rendered as
-  separate coloured sections in the HTML details pane and the report
-- Folders/project are now first-class enriched nodes (LLM/AI writes their sections;
-  deterministic fallbacks guarantee all four sections even on structure-only scans)
-- Folder impact % inherits the highest-impact entity inside the folder
-
-**Deep understanding upgrades**
-- **⚡ Measured blast radius**: every node carries `impact_pct` — the % of code entities that transitively depend on it — quoted in IMPACT summaries, shown as a badge in the UI and in the report
-- **📡 Live library intel (experimental)**: latest version, release date, library age, and OSV.dev vulnerabilities with the exact "fixed in" version — fetched from PyPI/npm at scan time (`--offline` to skip; tolerates corporate proxies)
-- **▶ Start-here pointers**: project and folder nodes tell you where to begin traversing (first ⭐ entry point in their subtree)
-- Folder/package nodes get auto-summaries (contents + starting point), shown as one-line snippets with ellipsis on connection cards and tree tooltips
-
-**Brain/hands code gateway + drift detection (custom_intelligence)**
-- `assess_plan(intent, steps)` (MCP) / `jarvis-graphify assess` — drift check before coding:
-  graph signals (unknown targets, blast radius) + a short LLM verdict; catches plans that
-  diverge from the request before a token is spent
-- `draft_code(plan, targets)` (MCP) / `jarvis-graphify draft` — delegate output-heavy code
-  generation to the configured custom model (jarvis_server/litellm/ollama), grounded with real
-  signatures and verified against the graph; hallucinated symbols are rejected and cheaply
-  delta-retried (brain plans, cheap model types, graph verifies — token-saving model cascade)
-- Input optimization: generation gets the smallest grounded slice (real signatures), never whole files
-- Generation logging (jarvis_server mode only): every generation → generation_log.jsonl +
-  generation_log.html (tokens, machine user, IP, copilot, verification) and pushed to the Jarvis server
-
-**MCP server + semantic search (query the graph, don't grep it)**
-- `jarvis-graphify serve-mcp` — MCP server exposing the graph as structured tools
-  (`find_symbol`, `who_calls`, `calls`, `impact_of`, `flow_from`, `node_detail`,
-  `security_report`, `lib_risk`); agents get exact ~200-token answers instead of grepping
-- `jarvis-graphify ask "…"` — answer a question from the graph, no source reading
-- `jarvis-graphify find "…"` — semantic/keyword symbol search
-- Semantic index: `graph_embeddings.json` built at scan time when the backend exposes
-  an /embeddings endpoint (litellm/ollama/jarvis_server); keyword fallback otherwise
-- Injected AI rules now tell agents to prefer MCP tools and route by question type
-
-**Guided configure (`jarvis-graphify configure`, also runs at install time)**
-- Mode picked at install: `custom_intelligence` / `claude` / `cursor` / `codex`
-- `custom_intelligence` then asks for a backend: `jarvis_server` (url + key),
-  `litellm` — any model hosted OpenAI-style locally or remotely (url + key + model),
-  or `ollama` (url + key + model)
-- `jarvis_server` backend also becomes the push target for scan results
-- Fully scriptable: `jarvis-graphify configure --mode ollama --url http://127.0.0.1:11434 --model_name qwen3:4b`
-
-**Four setup modes (`jarvis-graphify setup`)**
-- `custom_intelligence` — your own LLM does the enrichment (previous behaviour)
-- `claude` / `cursor` / `codex` — the AI assistant itself performs scan + update:
-  scan & update skills/rules are installed into `.claude/skills/`, `.cursor/rules/`,
-  or `AGENTS.md`; each shows an explicit caution that **sensitive project data goes
-  to Anthropic / Cursor / OpenAI** and requires confirmation (`--yes` for scripts)
-- AI modes are token-optimised: structure comes from `--no-enrich` (zero AI reads),
-  the AI fills only empty summaries (one read per file), then `jarvis-graphify render`
-  regenerates all outputs
-- ONE smart skill per tool (`/jarvis-graphify-scan`, Cursor rule, AGENTS.md workflow):
-  first run = full scan, later runs auto-update only files modified since the last scan
-- Bonus: when the tool's headless CLI is installed (`claude`, `cursor-agent`, `codex`),
-  a plain `jarvis-graphify .` / `update` enriches automatically with **that tool's own
-  logged-in model** — batched (~15 nodes per call), no API key, nothing from settings
-
-**Token-optimised enrichment (all modes)**
-- README*, CHANGELOG*, LICENSE*, `docs/**`, `*.md`/`*.rst`/`*.txt`, lockfiles
-  (`package-lock.json`, `poetry.lock`, `Cargo.lock`, `go.sum`, …) and non-code
-  file nodes are never sent to the LLM
-
-**Versioned scans + feedback**
-- Every scan gets an incremented version tag `<project>_v<N>`
-- Outputs snapshot to `jarvis-graphify-out/history/<project>_v<N>/`
-- New `feedback.md` per scan — record wrong summaries, missed entities,
-  false-positive sensitive findings; versioned and pushed with the scan
-
-**Scan metadata (`project_meta.json`)**
-- Project name, stable project UUID (created on first scan), creation date,
-  project folder path, machine username, machine IP, last scan datetime
-- Every scan appends an entry with version, datetime, user, IP, and graph stats
-- The same block is embedded in `graph.json` as `scan_meta`
-
-**Jarvis server push (`jarvis-graphify server-config`)**
-- `jarvis-graphify server-config --url <URL> --api-key <KEY>` (stored at
-  `~/.jarvis-graphify/server.json`, chmod 600)
-- Once set, every scan / update / render pushes scan metadata plus every output
-  file to the server into a per-project folder keyed by `project_uuid`
-- New `render` command for AI modes: re-render html/md/feedback from graph.json,
-  assign the version, record metadata, push
-
-### v1.2.0 — Auto-integrate + stronger AI rules + secret scanning for all file types
-
-**Auto-inject always-apply rules**
-- `jarvis-graphify .` now automatically injects always-apply rules into Cursor (`.cursor/rules/jarvis-graphify.mdc`), Claude Code (`CLAUDE.md`), and Codex (`AGENTS.md`) at the end of every scan — no separate `integrate` step needed
-- Rules are re-stamped after every `update` too, keeping entry points and stats current
-- Skip with `--no-integrate` if you manage your own IDE rules
-
-**Stronger AI workflow rules**
-- Cursor rule: `alwaysApply: true` with a mandatory 4-step workflow (Orient → Pinpoint → Open only those files → Act) and a clear token cost comparison (~2 000 vs 20 000–100 000)
-- Claude Code + Codex rules updated to match — same prescriptive steps, same token guidance
-- Entry points and sensitive files listed inside the rules so AI tools know the system boundaries without reading source
-
-**Secret scanning for non-code files**
-- `.env`, `.env.local`, `.env.production` (and all `.env.*` variants) are now scanned for secrets
-- `.yaml`, `.yml`, `.json`, `.toml`, `.ini`, `.cfg`, `.pem`, `.key`, `.cer`, `.xml` and more are scanned
-- Files over 512 KB (e.g. `package-lock.json`) are skipped automatically
-- Example/template files (`*.example`, `*.sample`, `*.stub`, etc.) are excluded — they're meant to be committed
-- These file types appear as red nodes in the graph only when a finding is detected
-
-**Exclusions**
-- `exclude.libraries` in `settings.json` — skip LLM enrichment for stdlib / noise imports
-- `exclude.methods` — skip enrichment for boilerplate methods (`__init__`, `__str__`, etc.)
-- `exclude.enrich_files` — glob patterns to skip enrichment entirely for matching files
-- `exclude.sensitivity_files` — glob patterns to skip secret scanning for test fixtures, generated files, etc.
-
-**Incremental update**
-- `jarvis-graphify update` — re-enriches only files modified since the last graph; reuses all other summaries
-- `--force-libraries` to also refresh library DECAY/VULNERABILITIES summaries
-- Prints a clear diff: which files changed, how many nodes updated vs reused
+**Latest — 1.3.0:** environment-variable configuration for every setting, so
+the tool runs in CI and containers with no config file and no credentials on
+disk; `jarvis-graphify env`; private registry mirrors; a test suite and CI.
+No breaking changes.
 
 ---
 
-### v1.1.0
-- Collapsible sidebar panels (entry points, sensitive files) with count badges
-- Two-tab node detail (Details / ⚡ Flow)
-- Execution flow tab: numbered path from entry point to exit with connector lines
-- `jarvis-graphify integrate` command — inject rules into Cursor, Claude Code, Codex
-- `jarvis-graphify integrate --cursor / --claude / --codex` — individual targets
+## Tech stack
 
-### v1.0.0
-- Initial release: scan, enrich, render pipeline
-- Python AST scanner + JS/TS/Java/Go regex scanner
-- Ollama, LiteLLM, AWS Bedrock backends
-- Sensitive data detection in code files
-- Entry point detection (routes, CLI, main)
-- Interactive vis.js graph with sidebar
+Deliberately small. The whole point is that this installs anywhere, including
+inside corporate networks where each new package is a procurement conversation.
+
+| Layer | What it uses |
+|---|---|
+| Language | Python 3.9+ |
+| Runtime dependencies | [`requests`](https://pypi.org/project/requests/) — and nothing else |
+| Code parsing | `ast` (Python, exact call edges) · conservative regex extraction (other languages) |
+| Concurrency | `concurrent.futures.ThreadPoolExecutor` |
+| HTTP | `urllib.request` (stdlib) |
+| Visualisation | [vis-network](https://visjs.github.io/vis-network/) — vendored and inlined, so `graph.html` opens offline from `file://` |
+| Agent interface | [Model Context Protocol](https://modelcontextprotocol.io/) over stdio |
+| Dependency intelligence | [PyPI](https://pypi.org) · [npm](https://www.npmjs.com) · [OSV.dev](https://osv.dev) |
+| Packaging | `setuptools` via `pyproject.toml` · PyInstaller for standalone binaries · Homebrew tap |
+| Tests / lint | `pytest` · `ruff` |
+
+LLM backends are pluggable and none is required to produce a structural graph
+(`--no-enrich`): Ollama, any OpenAI-compatible API, a Jarvis server, or AWS
+Bedrock.
+
+---
+
+## Documentation
+
+| Document | What's in it |
+|---|---|
+| [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting, environment variable and backend, with recipes for CI, air-gapped and proxied networks |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the pipeline fits together and why it is built this way |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Local setup, project layout, and how to add a config option, language or backend |
+| [SECURITY.md](SECURITY.md) | Reporting vulnerabilities, and exactly what this tool does with your code and credentials |
+| [CHANGELOG.md](CHANGELOG.md) | Release history |
+
+---
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers getting
+set up, the project layout, and the conventions a change needs to follow —
+the short version is: no new runtime dependencies, nothing hardcoded that a
+user might need to change, and a scan must never die on a recoverable error.
+
+```bash
+git clone https://github.com/drona-jarvis-org/jarvis_graphify.git
+cd jarvis_graphify/jarvis_graphify
+pip install -e ".[dev]"
+python -m pytest && ruff check .
+```
+
+Participation is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+Found a security issue? Please report it privately — see [SECURITY.md](SECURITY.md).
 
 ---
 
 ## License
 
-MIT
+[MIT](LICENSE) © Abhijit Chaudhry
+
+You are free to use, modify and distribute this, commercially included. The
+only requirement is that the copyright notice travels with it.

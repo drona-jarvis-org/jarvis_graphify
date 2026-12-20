@@ -1,13 +1,14 @@
 """Incremental graph update — only re-enrich nodes in new or modified files."""
 from __future__ import annotations
+
 import json
 from pathlib import Path
-from .scanner import scan_directory, _CODE_EXTENSIONS, _IGNORE_DIRS
-from .enricher import enrich_nodes
-from .graph_builder import build_graph
-from .renderer import write_graph_json, write_graph_html, write_graph_understanding
 
-OUT_DIR = "jarvis-graphify-out"
+from . import env
+from .enricher import enrich_nodes
+from .scanner import _CODE_EXTENSIONS, _IGNORE_DIRS, scan_directory
+
+OUT_DIR = env.out_dir_name()  # JARVIS_GRAPHIFY_OUT_DIR
 
 
 def get_changed_files(root: Path, graph_json_path: Path) -> set[str] | None:

@@ -4,8 +4,8 @@
 This file exists so PyInstaller can build a single-file executable that
 correctly resolves the jarvis_graphify package's relative imports.
 """
-import sys
 import os
+import sys
 
 # Ensure the package directory is on the path when frozen by PyInstaller
 if getattr(sys, "frozen", False):

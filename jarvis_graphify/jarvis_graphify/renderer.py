@@ -1,10 +1,10 @@
 """Output renderers — graph.html, graph.json, graph_understanding.md, feedback.md."""
 from __future__ import annotations
+
 import json
 import re
-from pathlib import Path
 from collections import defaultdict
-
+from pathlib import Path
 
 # ── JSON ───────────────────────────────────────────────────────────────────
 

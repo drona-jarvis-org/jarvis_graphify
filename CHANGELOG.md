@@ -1,0 +1,141 @@
+# Changelog
+
+All notable changes to this project are documented here.
+
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+> **Note on older entries.** Before 1.3.0 the changelog lived in the README,
+> where three successive feature drops were all labelled `v1.2.0`. They are
+> consolidated below under 1.2.0 rather than renumbered after the fact, since
+> the published artifacts carry that version.
+
+## [Unreleased]
+
+## [1.3.0] — 2026-12-20
+
+The open-source release. No breaking changes: every existing `settings.json`
+keeps working exactly as before, and every default is unchanged.
+
+### Added
+
+- **Environment-variable configuration.** Every tunable can now be set through
+  a `JARVIS_GRAPHIFY_*` variable, resolved above `settings.json`. The full
+  precedence chain is env var → project settings → global settings → built-in
+  default. See [docs/CONFIGURATION.md](docs/CONFIGURATION.md).
+- **Runs with no config file at all.** Setting `JARVIS_GRAPHIFY_BACKEND` plus
+  the matching url/key/model is enough for a complete scan, so containers and
+  CI jobs no longer have to write credentials to disk before running.
+- **`jarvis-graphify env`** — prints every variable, what it sets, its default,
+  and which are currently set in your shell.
+- **`JARVIS_GRAPHIFY_SETTINGS`** — point at a settings.json anywhere on disk,
+  bypassing the upward directory search. A missing file here is a hard error
+  rather than a silent fallback, because falling through would run the scan
+  against the wrong backend.
+- **Private registry mirrors.** `JARVIS_GRAPHIFY_PYPI_URL`, `_NPM_URL` and
+  `_OSV_URL` redirect dependency lookups at an internal mirror.
+- **`JARVIS_GRAPHIFY_OFFLINE`** — switches off every outbound registry and
+  vulnerability lookup. Previously only the `--offline` flag could do this,
+  which meant air-gapped runs burned the full timeout on each call.
+- **`JARVIS_GRAPHIFY_OUT_DIR` / `_IN_DIR`** — the output and settings
+  directory names are no longer fixed strings.
+- **Test suite.** 31 tests covering config precedence, typed env readers,
+  backend-specific key mapping and the offline short-circuit. Hermetic: no
+  network, and inherited `JARVIS_GRAPHIFY_*` variables are stripped per test.
+- **CI** on Linux, macOS and Windows across Python 3.9–3.13, plus `ruff`.
+- Open-source project documentation: `CONTRIBUTING.md`, `SECURITY.md`,
+  `CODE_OF_CONDUCT.md`, `docs/CONFIGURATION.md`, `docs/ARCHITECTURE.md`,
+  issue and pull-request templates.
+
+### Changed
+
+- **Packaging metadata now lives only in `pyproject.toml`.** `setup.py` has
+  been removed; it duplicated the metadata and had drifted — a different
+  author, a different repository URL and a different `package-data` list than
+  `pyproject.toml` declared.
+- `LICENSE` names a real copyright holder and is byte-identical to the copy
+  shipped inside the package. The two previously disagreed on both the year
+  and the holder.
+- The default constants for concurrency, timeouts, embedding model and the
+  output directory are defined once in `env.py` instead of being repeated
+  across five modules.
+- Declared `requires-python = ">=3.9"` is now verified by CI rather than
+  asserted.
+
+### Fixed
+
+- `jarvis-graphify-out` was hardcoded in three modules, so overriding it in
+  one place left the others writing to the old location.
+- A non-numeric `concurrency` in `settings.json` could propagate into
+  `ThreadPoolExecutor` and fail with a traceback pointing at the pool rather
+  than at the config. Invalid values now fall back to the default, and the
+  value is floored at 1.
+
+## [1.2.0] — 2026
+
+### Added — parallel scanning
+
+- LLM enrichment, library intelligence (PyPI/npm/OSV.dev) and embeddings all
+  run concurrently; roughly 10× faster enrichment at the default concurrency
+  of 10.
+- `--no-embedding` on `scan` / `update` / `render` to skip the semantic index.
+
+### Changed
+
+- Default per-request LLM timeout lowered from 300s to 60s.
+- Retry backoff tightened (2s/4s rather than 3s/6s; +5s rather than +10s on a
+  429).
+
+### Added — graph intelligence
+
+- Call-graph extraction from the Python AST: `calls` edges across files.
+- Entry → exit flow detection, with a Flow tab that walks it step by step.
+- Project-structure hierarchy as first-class nodes: project → package → file →
+  entity, with a structure tree in the HTML and an ASCII tree in the report.
+- Per-node connections in both directions, each with a stated reason.
+- Measured blast radius: `impact_pct`, the share of entities that transitively
+  depend on a node.
+- Live library intelligence: latest version, release date, age, and OSV
+  vulnerabilities with the exact fixed-in version.
+- Uniform `sections` (WHAT / WHY / IMPACT / VULNERABILITIES / EXTEND / DECAY)
+  on every node including folders and the project itself.
+
+### Added — modes, MCP and search
+
+- Four setup modes: `custom_intelligence`, `claude`, `cursor`, `codex`.
+- Guided `jarvis-graphify configure`, also run at install time, and fully
+  scriptable for non-interactive use.
+- `serve-mcp` exposing the graph to agents as structured MCP tools.
+- `ask` and `find` — answer questions and locate symbols from the graph alone,
+  without reading source.
+- `assess` and `draft` — plan drift-check and grounded code generation.
+- Semantic index `graph_embeddings.json`, built at scan time when the backend
+  exposes an embeddings endpoint.
+
+### Added — operations
+
+- Versioned scans: each scan tags `<project>_v<N>` and snapshots to
+  `jarvis-graphify-out/history/`.
+- `project_meta.json` with a stable project UUID and per-scan metadata.
+- `server-config` to push scan metadata and outputs to a Jarvis server.
+- `render` to rebuild html/md/feedback from an existing `graph.json`.
+- Auto-injection of always-apply rules into Cursor, Claude Code and Codex at
+  the end of every scan.
+- Secret scanning extended to all file types; `.env` files are always flagged
+  as sensitive by nature, whether or not a pattern matches.
+
+## [1.1.0]
+
+- Incremental `update` — re-enriches only new or modified files.
+- Exclusion rules for libraries, methods and files.
+
+## [1.0.0]
+
+- Initial release: multi-language scanning, LLM-enriched per-node summaries,
+  interactive `graph.html`, and `graph_understanding.md`.
+
+[Unreleased]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.3.0...HEAD
+[1.3.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.2.0...v1.3.0
+[1.2.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.1.0...v1.2.0
+[1.1.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.0.0...v1.1.0
+[1.0.0]: https://github.com/drona-jarvis-org/jarvis_graphify/releases/tag/v1.0.0

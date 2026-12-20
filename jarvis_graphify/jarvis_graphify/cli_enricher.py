@@ -14,6 +14,7 @@ When the CLI is not installed, callers fall back to the skill-driven flow
 (scan --no-enrich → assistant fills graph.json → render).
 """
 from __future__ import annotations
+
 import json
 import os
 import re

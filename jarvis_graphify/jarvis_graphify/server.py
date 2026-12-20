@@ -10,6 +10,7 @@ After that, every scan / update / render automatically pushes:
      keyed by project_uuid and version tag.
 """
 from __future__ import annotations
+
 import json
 import ssl
 import urllib.error

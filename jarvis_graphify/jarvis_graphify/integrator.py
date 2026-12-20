@@ -5,11 +5,14 @@ The 'always apply' rule tells the AI to use the knowledge graph BEFORE
 exploring source files — cutting token usage by 10–50× on project queries.
 """
 from __future__ import annotations
+
 import json
 from pathlib import Path
 
+from . import env
+
 # Where jarvis-graphify writes its outputs
-_OUT_DIR    = "jarvis-graphify-out"
+_OUT_DIR = env.out_dir_name()  # JARVIS_GRAPHIFY_OUT_DIR
 _GRAPH_MD   = "graph_understanding.md"
 _GRAPH_JSON = "graph.json"
 

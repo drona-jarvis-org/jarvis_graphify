@@ -10,6 +10,7 @@ endpoint is reachable, the index is simply not built and callers fall back to
 keyword search — semantic is a bonus, never a hard dependency.
 """
 from __future__ import annotations
+
 import json
 import ssl
 import threading
@@ -18,12 +19,14 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from . import env
+
 EMB_FILE = "graph_embeddings.json"
-DEFAULT_CONCURRENCY = 10  # nodes embedded in parallel; see config.load_scan_settings
+DEFAULT_CONCURRENCY = env.DEFAULT_CONCURRENCY  # nodes embedded in parallel; see config.load_scan_settings
 
 # Small, fast, local default for the Ollama embeddings provider.
-DEFAULT_OLLAMA_EMBED_MODEL = "nomic-embed-text"   # 274MB, 768-dim; tiny alt: all-minilm
-DEFAULT_OLLAMA_URL = "http://127.0.0.1:11434"
+DEFAULT_OLLAMA_EMBED_MODEL = env.DEFAULT_EMBED_MODEL  # 274MB, 768-dim; tiny alt: all-minilm
+DEFAULT_OLLAMA_URL = env.DEFAULT_OLLAMA_URL
 
 
 def _endpoint_and_model(config: dict) -> tuple[str, str, str, bool]:
@@ -221,8 +224,10 @@ def _node_text(n) -> str:
     """Text to embed: label + file + all summary sections."""
     d = n if isinstance(n, dict) else None
     if d is None:
-        label = getattr(n, "label", ""); file = getattr(n, "file", "")
-        summary = getattr(n, "summary", ""); sections = {}
+        label = getattr(n, "label", "")
+        file = getattr(n, "file", "")
+        summary = getattr(n, "summary", "")
+        sections = {}
     else:
         label, file, summary = d.get("label", ""), d.get("file", ""), d.get("summary", "")
         sections = d.get("sections", {})

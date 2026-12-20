@@ -1,10 +1,11 @@
 """LLM backend caller — supports ollama, litellm, and bedrock."""
 from __future__ import annotations
+
 import json
 import os
 import ssl
-import urllib.request
 import urllib.error
+import urllib.request
 
 
 def _make_ssl_context(verify: bool) -> ssl.SSLContext | None:
@@ -216,12 +217,12 @@ def _call_bedrock(cfg: dict, prompt: str, system: str) -> str:
     """
     try:
         import boto3
-    except ImportError:
+    except ImportError as exc:
         raise RuntimeError(
             "boto3 is required for AWS Bedrock.\n"
             "Install it:  pip install boto3\n"
             "Or add to your venv:  pip install 'jarvis-graphify[bedrock]'"
-        )
+        ) from exc
 
     region   = cfg.get("region") or os.environ.get("AWS_DEFAULT_REGION", "us-east-1")
     model_id = cfg["model_id"]

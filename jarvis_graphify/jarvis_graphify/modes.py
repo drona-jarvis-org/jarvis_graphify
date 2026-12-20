@@ -10,7 +10,7 @@ Modes 2–4 come with an explicit caution: the AI assistant reads project source
 so sensitive data in the project is sent to Claude / Cursor / Codex providers.
 """
 from __future__ import annotations
-import json
+
 import sys
 from pathlib import Path
 

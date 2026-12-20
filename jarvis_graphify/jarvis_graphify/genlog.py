@@ -11,11 +11,12 @@ and — when a Jarvis server push target is configured — POSTs the entry to th
 server so generations are auditable centrally.
 """
 from __future__ import annotations
+
 import json
 from pathlib import Path
 
-from .metadata import _now, _machine_user, _machine_ip
-from .server import load_server_config, _request
+from .metadata import _machine_ip, _machine_user, _now
+from .server import _request, load_server_config
 
 LOG_JSONL = "generation_log.jsonl"
 LOG_HTML = "generation_log.html"

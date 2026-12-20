@@ -1,9 +1,11 @@
 """Assemble scanned + enriched nodes/edges into a serialisable graph dict."""
 from __future__ import annotations
+
 import json
 import re
 from collections import defaultdict, deque
-from .scanner import ScanResult, NodeKind
+
+from .scanner import ScanResult
 
 _KIND_COLORS: dict = {
     "project":  "#B07AA1",
@@ -220,8 +222,6 @@ def parse_sections(text: str) -> dict[str, str]:
 def build_graph(result: ScanResult, project_name: str = "project") -> dict:
     """Return a vis.js-compatible graph dict with nodes, edges, package
     hierarchy, entry/exit points, per-node connection reasons, and traversals."""
-    node_ids = {n.id for n in result.nodes}
-
     vis_nodes = []
     entry_point_ids: list[str] = []
 
@@ -240,7 +240,6 @@ def build_graph(result: ScanResult, project_name: str = "project") -> dict:
         # sensitive data metadata
         sensitive_meta = getattr(n, "sensitive_meta", {}) or {}
         is_sensitive = bool(sensitive_meta.get("is_sensitive"))
-        worst_severity = sensitive_meta.get("worst_severity", "")
 
         # colour + shape — sensitive overrides kind colour; entry point overrides all
         if n.is_entry_point:

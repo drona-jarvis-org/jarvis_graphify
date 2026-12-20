@@ -1,15 +1,18 @@
 """LLM enrichment — generates per-node working summaries with impact, why, and decay."""
 from __future__ import annotations
+
 import fnmatch
 import sys
 import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from .llm import call_llm
-from .scanner import CodeNode, NodeKind, _CODE_EXTENSIONS
 
-DEFAULT_CONCURRENCY = 10  # nodes enriched in parallel; see config.load_scan_settings
+from . import env
+from .llm import call_llm
+from .scanner import _CODE_EXTENSIONS, CodeNode
+
+DEFAULT_CONCURRENCY = env.DEFAULT_CONCURRENCY  # nodes enriched in parallel; see config.load_scan_settings
 
 _SYSTEM = (
     "You are a senior software architect building a code knowledge index used by "
@@ -227,7 +230,7 @@ def _should_skip(node: CodeNode, exclusions: dict) -> bool:
 
     # Library exclusions
     if node.kind == "import":
-        excluded_libs = {l.lower() for l in exclusions.get("libraries", [])}
+        excluded_libs = {lib.lower() for lib in exclusions.get("libraries", [])}
         if node.label.lower() in excluded_libs:
             return True
 

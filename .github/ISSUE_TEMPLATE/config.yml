@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Security vulnerability
+    url: https://github.com/drona-jarvis-org/jarvis_graphify/security/advisories/new
+    about: Report privately. Please do not open a public issue.
+  - name: Configuration reference
+    url: https://github.com/drona-jarvis-org/jarvis_graphify/blob/main/docs/CONFIGURATION.md
+    about: Every setting, env var and backend — check here before filing.

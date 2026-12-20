@@ -1,0 +1,72 @@
+name: Bug report
+description: Something does not work as documented
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for the report. Please do **not** use this form for security
+        vulnerabilities — see [SECURITY.md](../blob/main/SECURITY.md).
+
+        Before pasting output, check it for API keys: `settings.json` may
+        contain one. `jarvis-graphify env` prints names and defaults only,
+        never values.
+
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you expected, and what you got instead.
+    validations:
+      required: true
+
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. jarvis-graphify configure --mode ollama ...
+        2. jarvis-graphify . --verbose
+        3. ...
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: Output of `jarvis-graphify --version`
+      placeholder: jarvis-graphify 1.3.0
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install it?
+      options: [Homebrew, standalone binary, pip, from source]
+    validations:
+      required: true
+
+  - type: input
+    id: platform
+    attributes:
+      label: OS and Python version
+      placeholder: macOS 15.1 (arm64), Python 3.12.4
+    validations:
+      required: true
+
+  - type: dropdown
+    id: backend
+    attributes:
+      label: LLM backend
+      options: [ollama, litellm, jarvis_server, bedrock, none (--no-enrich)]
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Output
+      description: Run with `--verbose` if it is a scan problem. Rendered as a code block.
+      render: shell

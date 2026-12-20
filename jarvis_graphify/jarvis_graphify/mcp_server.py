@@ -10,16 +10,17 @@ Register (Claude Code example, in the project or user mcp config):
       "command": "jarvis-graphify", "args": ["serve-mcp", "."] } } }
 """
 from __future__ import annotations
+
 import json
 import sys
 from pathlib import Path
 
-from .query import GraphIndex
 from .config import load_gate_config, load_settings_mode
 from .embeddings import embed_text
 from .gateway import assess_plan, draft_code
 from .genlog import is_logging_enabled, log_generation, log_utilization
 from .metadata import load_project_meta
+from .query import GraphIndex
 
 PROTOCOL_VERSION = "2024-11-05"
 

@@ -16,14 +16,20 @@ Everything can be supplied non-interactively:
   jarvis-graphify configure --mode claude --yes
 """
 from __future__ import annotations
+
 import sys
 from pathlib import Path
 
-from .config import (create_settings, set_settings_mode, update_llm_settings,
-                     update_embeddings_settings, set_scan_concurrency)
+from .config import (
+    create_settings,
+    set_scan_concurrency,
+    set_settings_mode,
+    update_embeddings_settings,
+    update_llm_settings,
+)
+from .embeddings import DEFAULT_OLLAMA_EMBED_MODEL, DEFAULT_OLLAMA_URL, ensure_ollama_ready
 from .modes import MODES, confirm_ai_mode, install_mode
 from .server import save_server_config
-from .embeddings import ensure_ollama_ready, DEFAULT_OLLAMA_EMBED_MODEL, DEFAULT_OLLAMA_URL
 
 
 def setup_embeddings(root: Path, model: str | None, provider: str = "ollama",
@@ -211,7 +217,7 @@ def run_configure(root: Path, mode: str | None = None, backend: str | None = Non
     settings_path = update_llm_settings(root, backend, url=url, api_key=key,
                                         model=model, global_scope=global_scope)
 
-    print(f"\n✓ Mode    : custom_intelligence")
+    print("\n✓ Mode    : custom_intelligence")
     print(f"✓ Backend : {backend}")
     print(f"✓ Saved   : {settings_path}"
           + ("   (GLOBAL — applies to every project without its own config)"
