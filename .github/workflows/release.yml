@@ -93,8 +93,11 @@ jobs:
 
       - name: Write release notes
         run: |
-          cat > /tmp/release_notes.md << 'NOTES'
-          ## jarvis-graphify v1.2.0
+          # The reference section below is version-independent. The per-release
+          # "What's new" is taken from CHANGELOG.md so the notes can never again
+          # describe a version other than the one being tagged.
+          cat > /tmp/release_reference.md << 'NOTES'
+          ## jarvis-graphify __VERSION__
 
           Turn any codebase into an enriched, interactive knowledge graph — every file, folder, class, function, method and library gets a structured working summary; entry→exit flows, sensitive-data detection, and live dependency risk are built in. AI coding tools (Claude Code, Cursor, Codex) query it as MCP tools instead of grepping source.
 
@@ -189,23 +192,6 @@ jobs:
 
           ---
 
-          ## What's new in this build
-
-          - **~10x faster scans** — LLM enrichment, library vulnerability lookups (PyPI/npm/OSV.dev), and embeddings now run in a thread pool of `concurrency` workers (default 10, configurable: `jarvis-graphify configure --concurrency N [--global]`) instead of one call at a time. Verified: an 8-file test project went from 34.4s to 5.2s (concurrency 1 → 10).
-          - **Lower default LLM timeout** (300s → 60s, still configurable per-backend via `timeout` in `settings.json`) and tighter retry backoff, so one stuck node no longer stalls a scan for up to 15 minutes.
-          - **`--no-embedding` flag** on `.` / `update` / `render` — skip building semantic-search vectors for a single run even when an embedding model is configured. `jarvis-graphify embed` remains the standalone way to (re)build the index alone.
-          - **Every node (folders included) gets WHAT / WHY / IMPACT(%) / VULNERABILITIES** as structured sections in `graph.json` and separate blocks in the UI. IMPACT carries a measured blast-radius % (how much of the codebase depends on the node).
-          - **Real call graph + entry→exit flows** (Python AST); per-node "called by / calls" with reasons.
-          - **Interactive graph.html**: node-type **filter bar** (folders / files / classes / functions / methods / libraries + Overview / All / Code-only presets), cleaner big-graph overview, project→folder→file structure tree, **fully offline** (vis-network bundled — no CDN, works via `file://` and behind proxies).
-          - **MCP server** so Claude Code / Cursor / Codex query the graph as tools (auto-registered in `.mcp.json` / `.cursor/mcp.json` / `.vscode/mcp.json`); `ask` / `find` CLI for the same, no MCP needed.
-          - **Semantic search** — `graph_embeddings.json` built at scan or via `embed`, using a dedicated (often local Ollama) embedding provider independent of the chat backend; keyword fallback.
-          - **Brain/hands gateway** — `assess_plan` (drift detection: graph signals + short LLM verdict) and `draft_code` (delegate output-heavy generation to your custom model, grounded with real signatures and verified against the graph, hallucinated symbols rejected + retried).
-          - **Live library intel (experimental)** — latest version, age, and OSV.dev vulnerabilities with fixed-in versions, from PyPI/npm.
-          - **Versioned scans + metadata** — `<project>_vN` tag, `project_meta.json` (uuid, datetime, user, machine IP, path), `feedback.md`, `history/<project>_vN/` snapshots.
-          - **Jarvis server push** — scan outputs + generation/utilization logging pushed when `server-config` is set (or jarvis_server backend).
-          - **Global config** (`configure --global`) usable across every project; **summary dedup**; Windows installer fixes.
-
-          ---
 
           ## Outputs (`jarvis-graphify-out/`)
 
@@ -240,6 +226,37 @@ jobs:
 
           See the [full README](https://github.com/drona-jarvis-org/jarvis-graphify-releases#readme) for details.
           NOTES
+
+          python3 - "$GITHUB_REF_NAME" << 'PY'
+          import re, sys
+          from pathlib import Path
+
+          tag = sys.argv[1]                  # e.g. v1.3.0
+          version = tag.lstrip("v")
+
+          changelog = Path("src/CHANGELOG.md").read_text(encoding="utf-8")
+          # Grab everything under "## [<version>]" up to the next "## [" heading.
+          match = re.search(
+              r"^## \[" + re.escape(version) + r"\][^\n]*\n(.*?)(?=^## \[)",
+              changelog, re.S | re.M)
+          whats_new = match.group(1).strip() if match else (
+              "See [CHANGELOG.md](https://github.com/drona-jarvis-org/jarvis_graphify"
+              "/blob/main/CHANGELOG.md).")
+
+          # CHANGELOG links are relative to this repo; the release lives in
+          # another one, where they would 404.
+          base = "https://github.com/drona-jarvis-org/jarvis_graphify/blob/" + tag + "/"
+          whats_new = re.sub(r"\]\((?!https?://|#)([^)]+)\)", r"](" + base + r"\1)", whats_new)
+
+          reference = Path("/tmp/release_reference.md").read_text(encoding="utf-8")
+          reference = reference.replace("__VERSION__", tag)
+
+          head, _, rest = reference.partition("\n---\n")
+          Path("/tmp/release_notes.md").write_text(
+              f"{head}\n---\n\n## What's new in {tag}\n\n{whats_new}\n\n---\n{rest}",
+              encoding="utf-8")
+          print(f"release notes built for {tag}")
+          PY
 
       - name: Create release on public repo and upload binaries
         env:
