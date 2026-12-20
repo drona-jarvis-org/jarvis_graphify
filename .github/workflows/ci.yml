@@ -31,8 +31,9 @@ jobs:
             python-version: '3.9'
           - os: windows-latest
             python-version: '3.9'
-          - os: macos-13          # x86_64; arm64 runners have no 3.9
-            python-version: '3.9'
+          # No macOS leg on 3.9: arm64 runners have no 3.9 build, and the
+          # x86_64 macos-13 runners are being retired and no longer schedule.
+          # 3.9 is covered on Linux and Windows; macOS is covered on 3.13.
           # Intermediate versions only need one platform to catch a syntax or
           # stdlib-behaviour regression.
           - os: ubuntu-latest
