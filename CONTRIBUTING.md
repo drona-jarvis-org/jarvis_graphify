@@ -235,8 +235,16 @@ defaults, never values, but your own settings.json may contain an API key.
 2. Bump the version in `jarvis_graphify/pyproject.toml` **and**
    `jarvis_graphify/jarvis_graphify/__init__.py` — they must match.
 3. Tag `vX.Y.Z` and push the tag. `.github/workflows/release.yml` builds the
-   macOS, Linux and Windows binaries and the wheel, and attaches them to the
-   release.
+   macOS, Linux and Windows binaries and the wheel, and publishes them to
+   `drona-jarvis-org/jarvis-graphify-releases`. The release notes are
+   assembled from the tag and this repo's `CHANGELOG.md` section for that
+   version — there is nothing version-specific to edit in the workflow.
+
+   > **The publish step needs a live `PUBLIC_REPO_TOKEN` secret** with write
+   > access to the releases repo. When it expires the three build jobs still
+   > pass and only the publish job fails with `HTTP 401`, which is easy to
+   > misread as a transient error. Rotate the secret, then re-run the job —
+   > `gh release create` in the workflow is idempotent.
 4. Update `homebrew_jarvis_graphify/Formula/jarvis_graphify.rb` with the new
    version and the `sha256` of the published artifacts. Do this *after* the
    release exists — the formula pins real checksums, so bumping it early
