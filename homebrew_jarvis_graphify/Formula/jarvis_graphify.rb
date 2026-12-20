@@ -3,19 +3,19 @@ require "fileutils"
 class JarvisGraphify < Formula
   desc "Enriched code knowledge graph generator — working summaries per node + library vulnerability analysis"
   homepage "https://github.com/drona-jarvis-org/jarvis_graphify"
-  version "1.3.0"
+  version "1.4.0"
   license "MIT"
 
   depends_on :macos
 
   if Hardware::CPU.arm?
     # Apple Silicon — self-contained binary from the project's own releases
-    url "https://github.com/drona-jarvis-org/jarvis_graphify/releases/download/v1.3.0/jarvis-graphify-macos-arm64"
-    sha256 "2d5c7d5b67ed5e6b6d4d5e0bc56189b21691ad41455405b2c461d86803fbaf48"
+    url "https://github.com/drona-jarvis-org/jarvis_graphify/releases/download/v1.4.0/jarvis-graphify-macos-arm64"
+    sha256 "efdb2968f345f3f53f279d60874ec297bc43c70fa3e0894e0e206adcfbe4786c"
   else
     # Intel Mac — no native binary; install the wheel into a private venv
-    url "https://github.com/drona-jarvis-org/jarvis_graphify/releases/download/v1.3.0/jarvis_graphify-1.3.0-py3-none-any.whl"
-    sha256 "bce10d9bb741753a447d3f367d34a4536acd060c2a1bd35db5824be560697b2d"
+    url "https://github.com/drona-jarvis-org/jarvis_graphify/releases/download/v1.4.0/jarvis_graphify-1.4.0-py3-none-any.whl"
+    sha256 "ce8cb82b234434aec6ba2b50c8e642f6552d777856da2e5979eef0f26f833751"
     depends_on "python@3.11"
   end
 
