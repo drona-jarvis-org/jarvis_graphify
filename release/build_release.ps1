@@ -49,7 +49,8 @@ if (-not $Wheel) { Write-Err "Build succeeded but no wheel found in $OutDir" }
 
 Write-Step "Wheel ready: $($Wheel.FullName)"
 Write-Host ""
-Write-Host "  Distribute the release\ folder." -ForegroundColor Cyan
-Write-Host "  Users run:  bash install.sh    (macOS/Linux)"
-Write-Host "              .\install.ps1      (Windows)"
+Write-Host "  Install it locally:   pip install $($Wheel.FullName)" -ForegroundColor Cyan
+Write-Host "  Ship it offline:      copy the wheel into a dist\ folder next to"
+Write-Host "                        install.ps1; the installer prefers a local wheel."
+Write-Host "  Publish it:           see docs/DISTRIBUTION.md"
 Write-Host ""

@@ -54,7 +54,8 @@ WHEEL=$(ls "$OUT_DIR"/*.whl 2>/dev/null | head -1)
 
 info "✓ Wheel ready: $WHEEL"
 echo ""
-echo "  Distribute the release/ folder."
-echo "  Users run:  bash install.sh   (macOS/Linux)"
-echo "              .\\install.ps1     (Windows)"
+echo "  Install it locally:   pip install \"$WHEEL\""
+echo "  Ship it offline:      copy the wheel next to install.ps1 in a dist/"
+echo "                        folder; the installer prefers a local wheel."
+echo "  Publish it:           see docs/DISTRIBUTION.md"
 echo ""

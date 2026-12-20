@@ -59,18 +59,43 @@ With the graph, it reads one pre-computed file (`graph_understanding.md`) and go
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis-graphify-releases/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis_graphify/main/install.sh | bash
 ```
 
 **Windows (PowerShell):**
 ```powershell
-Invoke-WebRequest -Uri "https://raw.githubusercontent.com/drona-jarvis-org/jarvis-graphify-releases/main/install.ps1" -OutFile install.ps1; .\install.ps1
+Invoke-WebRequest -Uri "https://raw.githubusercontent.com/drona-jarvis-org/jarvis_graphify/main/install.ps1" -OutFile install.ps1; .\install.ps1
 ```
 
 After install, restart your terminal then verify:
 ```bash
 jarvis-graphify --version
 ```
+
+<details>
+<summary><b>Other ways to install</b></summary>
+
+```bash
+# Homebrew (macOS)
+brew install --formula ./homebrew_jarvis_graphify/Formula/jarvis_graphify.rb
+
+# pip — from a release wheel (works anywhere Python 3.9+ runs)
+pip install https://github.com/drona-jarvis-org/jarvis_graphify/releases/download/v1.4.0/jarvis_graphify-1.4.0-py3-none-any.whl
+
+# from source, editable
+git clone https://github.com/drona-jarvis-org/jarvis_graphify.git
+cd jarvis_graphify/jarvis_graphify && pip install -e .
+
+# standalone binary, no Python needed — pick your platform from
+# https://github.com/drona-jarvis-org/jarvis_graphify/releases/latest
+```
+
+Every release ships a wheel plus prebuilt binaries for macOS arm64, Linux
+x86_64, Linux arm64 and Windows x86_64.
+[docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) explains what each artifact is,
+how to build them yourself, and how to install on an air-gapped machine.
+
+</details>
 
 ---
 
@@ -121,7 +146,7 @@ Plus:
 ### 1 · Install
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis-graphify-releases/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis_graphify/main/install.sh | bash
 source ~/.zshrc
 ```
 
@@ -849,10 +874,14 @@ renderer.py    → graph.html (vis.js), graph.json, graph_understanding.md
 
 See [CHANGELOG.md](CHANGELOG.md) for the full history.
 
-**Latest — 1.3.0:** environment-variable configuration for every setting, so
-the tool runs in CI and containers with no config file and no credentials on
-disk; `jarvis-graphify env`; private registry mirrors; a test suite and CI.
+**Latest — 1.4.0:** releases, binaries and installers all moved into this
+repository; a Linux arm64 binary; fixed a Windows installer that had been
+serving the previous version; new [distribution guide](docs/DISTRIBUTION.md).
 No breaking changes.
+
+**1.3.0:** environment-variable configuration for every setting, so the tool
+runs in CI and containers with no config file and no credentials on disk;
+`jarvis-graphify env`; private registry mirrors; a test suite and CI.
 
 ---
 
@@ -887,6 +916,7 @@ Bedrock.
 | [docs/CONFIGURATION.md](docs/CONFIGURATION.md) | Every setting, environment variable and backend, with recipes for CI, air-gapped and proxied networks |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | How the pipeline fits together and why it is built this way |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Local setup, project layout, and how to add a config option, language or backend |
+| [docs/DISTRIBUTION.md](docs/DISTRIBUTION.md) | Building the wheel and the standalone binaries, how the installers work, cutting a release, and shipping your own fork |
 | [SECURITY.md](SECURITY.md) | Reporting vulnerabilities, and exactly what this tool does with your code and credentials |
 | [CHANGELOG.md](CHANGELOG.md) | Release history |
 

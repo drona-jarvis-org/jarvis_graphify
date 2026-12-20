@@ -3,16 +3,16 @@
 # jarvis-graphify installer — macOS & Linux
 #
 # One-liner install (recommended):
-#   curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis-graphify-releases/main/install.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis_graphify/main/install.sh | bash
 #
 # Or run directly from this repo:
-#   bash release/install.sh          # user install — no sudo needed
-#   sudo bash release/install.sh     # system-wide (all users)
+#   bash install.sh                  # user install — no sudo needed
+#   sudo bash install.sh             # system-wide (all users)
 # ─────────────────────────────────────────────────────────────────────────────
 set -e
 
 TOOL="jarvis-graphify"
-REPO="drona-jarvis-org/jarvis-graphify-releases"
+REPO="drona-jarvis-org/jarvis_graphify"
 RELEASE_BASE="https://github.com/${REPO}/releases/latest/download"
 INSTALL_DIR="$HOME/.local/bin"
 GLOBAL_DIR="/usr/local/bin"

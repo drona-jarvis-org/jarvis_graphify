@@ -103,7 +103,7 @@ source ~/.zshrc
 **Verify:**
 ```bash
 jarvis-graphify --version
-# jarvis-graphify 1.3.0
+# jarvis-graphify 1.4.0
 ```
 
 > **Via Homebrew** *(coming soon — formula is in `homebrew_jarvis_graphify/`)*

@@ -12,6 +12,51 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.0] — 2026-12-20
+
+Distribution is now served from this repository alone. Releases used to be
+published to a separate `jarvis-graphify-releases` repo, which existed only so
+a private code repo could hand out public binaries — a reason that disappeared
+when this repository went public.
+
+### Fixed
+
+- **The Windows installer served v1.2.0 for the whole life of v1.3.0.**
+  `install.ps1` carried a hardcoded `$Version`, so the one-line install
+  command kept fetching whichever wheel had last been pinned by hand. It now
+  asks the GitHub API for the latest release, and takes `-Version` to pin one
+  deliberately.
+- **Linux arm64 downloads 404'd.** `install.sh` has always mapped `aarch64` to
+  a `jarvis-graphify-linux-arm64` asset, but no build job produced it. The
+  release matrix now builds it on a GitHub-hosted arm64 runner.
+
+### Changed
+
+- **Releases, binaries and installers all live here.** `install.sh` and
+  `install.ps1` moved to the repository root, so the one-line install command
+  fetches them by a short raw URL. The Homebrew formula and the release
+  workflow point at this repository's releases.
+- **No release secret to maintain.** The publish job authenticates with the
+  built-in `GITHUB_TOKEN` instead of a hand-made cross-repo PAT. The old token
+  expired silently and failed the publish job with a bare `HTTP 401` while all
+  three build jobs went green — a failure mode that cost a release.
+- The Linux x86_64 binary is pinned to an Ubuntu 22.04 runner, documenting the
+  glibc floor rather than letting `ubuntu-latest` raise it without notice.
+
+### Added
+
+- **[docs/DISTRIBUTION.md](docs/DISTRIBUTION.md)** — what each release artifact
+  is and who it is for, how to build every one of them by hand, what the
+  installers actually do, how to cut a release, how to ship a fork under your
+  own name, how to install on an air-gapped machine, and the platform support
+  matrix including the unsigned-binary caveats on macOS and Windows.
+- A Linux arm64 standalone binary in every release.
+
+### Removed
+
+- `release/README.md` — a second copy of the main README that had already
+  drifted a full version behind. The main `README.md` is now the only one.
+
 ## [1.3.0] — 2026-12-20
 
 The open-source release. No breaking changes: every existing `settings.json`
@@ -139,7 +184,8 @@ keeps working exactly as before, and every default is unchanged.
 - Initial release: multi-language scanning, LLM-enriched per-node summaries,
   interactive `graph.html`, and `graph_understanding.md`.
 
-[Unreleased]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.3.0...HEAD
+[Unreleased]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.4.0...HEAD
+[1.4.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.1.0...v1.2.0
 [1.1.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.0.0...v1.1.0

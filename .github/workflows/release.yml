@@ -16,8 +16,15 @@ jobs:
                                   # macos-14 label is no longer a supported
                                   # runner configuration and fails instantly.
             asset_name: jarvis-graphify-macos-arm64
-          - os: ubuntu-22.04
+          - os: ubuntu-22.04      # Oldest supported glibc, so the binary runs
+                                  # on older distros too; building on a newer
+                                  # Ubuntu raises the floor for every user.
             asset_name: jarvis-graphify-linux-x86_64
+          - os: ubuntu-22.04-arm  # GitHub-hosted arm64, free for public repos.
+                                  # install.sh has always mapped aarch64 to
+                                  # this asset name; until now nothing built it
+                                  # and the download 404'd.
+            asset_name: jarvis-graphify-linux-arm64
           - os: windows-latest
             asset_name: jarvis-graphify-windows-x86_64
 
@@ -66,9 +73,14 @@ jobs:
           if-no-files-found: error
 
   publish:
-    name: Publish to public repo
+    name: Publish release
     needs: build
     runs-on: ubuntu-latest
+    # Lets the built-in GITHUB_TOKEN create the release. Releases used to
+    # live in a second repo, which needed a hand-made PAT that expired
+    # silently and failed the publish job with a bare HTTP 401.
+    permissions:
+      contents: write
 
     steps:
       - name: Download all artifacts
@@ -109,11 +121,11 @@ jobs:
 
           **macOS / Linux:**
           ```bash
-          curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis-graphify-releases/main/install.sh | bash
+          curl -fsSL https://raw.githubusercontent.com/drona-jarvis-org/jarvis_graphify/main/install.sh | bash
           ```
           **Windows (PowerShell):**
           ```powershell
-          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/drona-jarvis-org/jarvis-graphify-releases/main/install.ps1" -OutFile install.ps1; .\install.ps1
+          Invoke-WebRequest -Uri "https://raw.githubusercontent.com/drona-jarvis-org/jarvis_graphify/main/install.ps1" -OutFile install.ps1; .\install.ps1
           ```
           The installer offers to configure once, **globally**, for all your projects.
 
@@ -226,7 +238,7 @@ jobs:
           }
           ```
 
-          See the [full README](https://github.com/drona-jarvis-org/jarvis-graphify-releases#readme) for details.
+          See the [full README](https://github.com/drona-jarvis-org/jarvis_graphify#readme) for details.
           NOTES
 
           python3 - "$GITHUB_REF_NAME" << 'PY'
@@ -245,8 +257,8 @@ jobs:
               "See [CHANGELOG.md](https://github.com/drona-jarvis-org/jarvis_graphify"
               "/blob/main/CHANGELOG.md).")
 
-          # CHANGELOG links are relative to this repo; the release lives in
-          # another one, where they would 404.
+          # Release bodies do not resolve repo-relative links the way a
+          # rendered README does, so make them absolute and tag-pinned.
           base = "https://github.com/drona-jarvis-org/jarvis_graphify/blob/" + tag + "/"
           whats_new = re.sub(r"\]\((?!https?://|#)([^)]+)\)", r"](" + base + r"\1)", whats_new)
 
@@ -260,22 +272,23 @@ jobs:
           print(f"release notes built for {tag}")
           PY
 
-      - name: Create release on public repo and upload binaries
+      - name: Create the release and upload binaries
         env:
-          GH_TOKEN: ${{ secrets.PUBLIC_REPO_TOKEN }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The checkout in this job lives under src/, so the working directory
+          # is not a git repo and gh cannot infer the target from a remote.
+          GH_REPO: ${{ github.repository }}
         run: |
           VERSION="${{ steps.version.outputs.VERSION }}"
 
           # Delete existing release if it exists (idempotent re-runs)
-          gh release delete "$VERSION" \
-            --repo drona-jarvis-org/jarvis-graphify-releases \
-            --yes 2>/dev/null || true
+          gh release delete "$VERSION" --yes 2>/dev/null || true
 
           gh release create "$VERSION" \
-            --repo drona-jarvis-org/jarvis-graphify-releases \
             --title "jarvis-graphify $VERSION" \
             --notes-file /tmp/release_notes.md \
             artifacts/jarvis-graphify-macos-arm64/jarvis-graphify-macos-arm64 \
             artifacts/jarvis-graphify-linux-x86_64/jarvis-graphify-linux-x86_64 \
+            artifacts/jarvis-graphify-linux-arm64/jarvis-graphify-linux-arm64 \
             "artifacts/jarvis-graphify-windows-x86_64/jarvis-graphify-windows-x86_64.exe" \
             artifacts/wheel/*.whl

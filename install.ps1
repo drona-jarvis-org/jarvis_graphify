@@ -2,28 +2,31 @@
 # jarvis-graphify installer - Windows (PowerShell)
 #
 # One-liner install (downloads wheel from GitHub Releases):
-#   Invoke-WebRequest -Uri "https://raw.githubusercontent.com/drona-jarvis-org/jarvis-graphify-releases/main/install.ps1" -OutFile install.ps1; .\install.ps1
+#   Invoke-WebRequest -Uri "https://raw.githubusercontent.com/drona-jarvis-org/jarvis_graphify/main/install.ps1" -OutFile install.ps1; .\install.ps1
 #
 # From a cloned / unzipped release folder:
 #   .\install.ps1                     # user install (no admin needed)
 #   .\install.ps1 -Global             # system-wide (requires admin)
+#   .\install.ps1 -Version 1.3.0      # pin a specific release (default: latest)
 #
 # NOTE: This file is intentionally ASCII-only so Windows PowerShell 5.1 parses it
 # correctly regardless of file encoding. Do not add box-drawing/emoji/unicode.
 # =============================================================================
 param(
-    [switch]$Global = $false,
-    [switch]$Force  = $false
+    [switch]$Global  = $false,
+    [switch]$Force   = $false,
+    [string]$Version = "latest"
 )
 
 $Tool       = "jarvis-graphify"
-$Version    = "1.2.0"
+$Repo       = "drona-jarvis-org/jarvis_graphify"
 $ScriptDir  = Split-Path -Parent $MyInvocation.MyCommand.Path
 $VenvDir    = "$env:USERPROFILE\.jarvis-graphify\venv"
 $UserBin    = "$env:USERPROFILE\.local\bin"
 $GlobalBin  = "C:\Program Files\jarvis-graphify"
-$ReleaseUrl = "https://github.com/drona-jarvis-org/jarvis-graphify-releases/releases/download/v${Version}/jarvis_graphify-${Version}-py3-none-any.whl"
 
+# Defined before first use: PowerShell resolves functions at run time, top to
+# bottom, so a call placed above these definitions fails.
 function Write-Step($msg) { Write-Host "[jarvis-graphify] $msg" -ForegroundColor Green }
 function Write-Warn($msg) { Write-Host "[warning] $msg" -ForegroundColor Yellow }
 function Write-Err($msg)  { Write-Host "[error] $msg" -ForegroundColor Red; exit 1 }
@@ -33,6 +36,29 @@ Write-Host "  ==========================================" -ForegroundColor Cyan
 Write-Host "         jarvis-graphify installer" -ForegroundColor Cyan
 Write-Host "  ==========================================" -ForegroundColor Cyan
 Write-Host ""
+
+# -- Resolve the version to install ------------------------------------------
+# Asked for at run time rather than pinned in this file. A hardcoded constant
+# here keeps serving the release somebody last remembered to edit: this script
+# shipped v1.2.0 for the whole life of v1.3.0.
+#
+# pip validates the wheel filename, so the exact version must be known before
+# the URL can be built -- install.sh can lean on the /releases/latest/download/
+# redirect only because a raw binary has no filename contract to satisfy.
+if ($Version -eq "latest") {
+    try {
+        $rel = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" `
+                                 -UseBasicParsing -ErrorAction Stop
+        $Version = $rel.tag_name -replace '^v', ''
+        Write-Step "Latest release is v$Version"
+    } catch {
+        Write-Err ("Could not reach the GitHub API to find the latest release.`n" +
+                   "Pass one explicitly, e.g.  .\install.ps1 -Version 1.3.0`n" +
+                   "Releases: https://github.com/$Repo/releases")
+    }
+}
+$Version    = $Version -replace '^v', ''
+$ReleaseUrl = "https://github.com/$Repo/releases/download/v${Version}/jarvis_graphify-${Version}-py3-none-any.whl"
 
 # -- Detect Python -----------------------------------------------------------
 $Python = $null
@@ -76,7 +102,7 @@ if (-not $WheelPath) {
     try {
         Invoke-WebRequest -Uri $ReleaseUrl -OutFile $WheelPath -UseBasicParsing -ErrorAction Stop
     } catch {
-        Write-Err "Download failed: $_`nVisit https://github.com/drona-jarvis-org/jarvis-graphify-releases/releases"
+        Write-Err "Download failed: $_`nVisit https://github.com/$Repo/releases"
     }
 }
 
@@ -160,5 +186,5 @@ Write-Host ""
 Write-Host "  Push results to a Jarvis server:" -ForegroundColor Cyan
 Write-Host "    jarvis-graphify server-config --url https://jarvis.example.com --api-key KEY"
 Write-Host ""
-Write-Host "  Docs and source:  https://github.com/drona-jarvis-org/jarvis-graphify-releases" -ForegroundColor Cyan
+Write-Host "  Docs and source:  https://github.com/$Repo" -ForegroundColor Cyan
 Write-Host ""

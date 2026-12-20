@@ -103,10 +103,16 @@ jarvis_graphify/                  repo root
 ├── jarvis_graphify/              the Python package (pyproject.toml lives here)
 │   ├── jarvis_graphify/          source
 │   └── tests/                    pytest suite
+├── docs/                         configuration, architecture, distribution
 ├── homebrew_jarvis_graphify/     Homebrew tap formula
-├── release/                      standalone binary build scripts
-└── docs/                         configuration and architecture reference
+├── release/                      wheel build scripts
+├── install.sh                    end-user installer — macOS / Linux
+└── install.ps1                   end-user installer — Windows
 ```
+
+The two installers sit at the repo root on purpose: they are fetched by raw
+URL in the one-line install command, and a short path makes that command
+readable.
 
 Inside the package, the scan pipeline runs in this order:
 
@@ -235,17 +241,29 @@ defaults, never values, but your own settings.json may contain an API key.
 2. Bump the version in `jarvis_graphify/pyproject.toml` **and**
    `jarvis_graphify/jarvis_graphify/__init__.py` — they must match.
 3. Tag `vX.Y.Z` and push the tag. `.github/workflows/release.yml` builds the
-   macOS, Linux and Windows binaries and the wheel, and publishes them to
-   `drona-jarvis-org/jarvis-graphify-releases`. The release notes are
-   assembled from the tag and this repo's `CHANGELOG.md` section for that
-   version — there is nothing version-specific to edit in the workflow.
+   macOS, Linux and Windows binaries plus the wheel, and publishes them as a
+   release on this repository. The notes are assembled from the tag and this
+   repo's `CHANGELOG.md` section for that version — there is nothing
+   version-specific to edit in the workflow.
 
-   > **The publish step needs a live `PUBLIC_REPO_TOKEN` secret** with write
-   > access to the releases repo. When it expires the three build jobs still
-   > pass and only the publish job fails with `HTTP 401`, which is easy to
-   > misread as a transient error. Rotate the secret, then re-run the job —
-   > `gh release create` in the workflow is idempotent.
+   The publish job authenticates with the built-in `GITHUB_TOKEN`; no secret
+   needs rotating. `gh release create` is idempotent, so a failed job can be
+   re-run on the same tag.
 4. Update `homebrew_jarvis_graphify/Formula/jarvis_graphify.rb` with the new
    version and the `sha256` of the published artifacts. Do this *after* the
    release exists — the formula pins real checksums, so bumping it early
    breaks `brew install` for everyone.
+
+   ```bash
+   gh release download vX.Y.Z --pattern 'jarvis-graphify-macos-arm64' --dir /tmp
+   gh release download vX.Y.Z --pattern '*.whl' --dir /tmp
+   shasum -a 256 /tmp/jarvis-graphify-macos-arm64 /tmp/*.whl
+   ```
+
+Nothing else needs touching. `install.sh` follows the
+`releases/latest/download/` redirect and `install.ps1` asks the GitHub API for
+the latest tag, so neither script carries a version to bump.
+
+[`docs/DISTRIBUTION.md`](docs/DISTRIBUTION.md) covers the whole packaging story
+— what each artifact is, how to build every one of them by hand, and how to
+ship a fork under your own name.
