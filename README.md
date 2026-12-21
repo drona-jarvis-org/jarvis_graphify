@@ -8,9 +8,16 @@
 > **Enriched code knowledge graph** — point it at any codebase and get an interactive graph where every node has a working summary, every library has a threat profile, and every sensitive file is flagged.
 > AI coding tools (Cursor, Claude Code, Codex) are wired in automatically — they read the graph first, cutting token usage by **10–50×** on every project query.
 
-<!-- Screenshots: drop graph-ui.png into docs/assets/ and restore the image
-     link here. Generate one with:
-       jarvis-graphify . --no-enrich && open jarvis-graphify-out/graph.html -->
+<p align="center">
+  <img src="docs/assets/graph-ui.png" width="100%"
+       alt="The jarvis-graphify viewer showing a scan of its own codebase: an interactive graph of files, folders and libraries on the left, with entry points starred and a file flagged for sensitive content; on the right, the detail panel for scanner.py listing what contains it and every library and symbol it uses.">
+</p>
+<p align="center">
+  <sub><i>jarvis-graphify scanning its own source. Entry points are starred, files with
+  sensitive content are red, and every node opens to show what calls it and what it
+  calls. Shown here from a structural scan (<code>--no-enrich</code>) — configure an
+  LLM backend and each node also carries a working summary.</i></sub>
+</p>
 
 ---
 

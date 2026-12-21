@@ -12,6 +12,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- A screenshot of the viewer in `README.md`, generated from a scan of this
+  repository itself.
+
 ### Fixed
 
 - **Minified bundles no longer become graph nodes.** Vendored assets such as
