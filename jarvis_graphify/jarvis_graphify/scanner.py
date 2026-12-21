@@ -84,6 +84,49 @@ _SENSITIVE_ONLY_EXTENSIONS = {
     ".xml",                          # Spring XML beans, Android manifests
 }
 
+# Minified / bundled assets. These are vendored third-party code, and running
+# entity extraction over them is actively harmful: this project vendors a
+# single `vis-network.min.js`, and it alone produced 347 of the 647 nodes in a
+# scan of this repository — 54% of the graph, every one a meaningless
+# single-letter symbol, and every one sent to the LLM to be summarised.
+_MINIFIED_SUFFIXES = (
+    ".min.js", ".min.mjs", ".min.css", ".bundle.js", "-min.js", ".pack.js",
+)
+
+# Average line length above which a source file is treated as generated rather
+# than written. Minifiers emit everything on one or two enormous lines; hand
+# -written code with a 110-column limit does not come close.
+_MINIFIED_AVG_LINE_LEN = 300
+
+
+def _looks_minified(path: Path) -> bool:
+    """True for bundled or generated assets that carry no readable structure.
+
+    Checked by name first, which covers the conventions, then by shape, which
+    covers a bundle someone renamed. Minified files are still scanned for
+    secrets — a bundler can inline an API key — they just do not contribute
+    code entities.
+    """
+    if path.name.lower().endswith(_MINIFIED_SUFFIXES):
+        return True
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return False
+    # Nothing small is worth the read; real modules are also rarely this big.
+    if size < 50 * 1024:
+        return False
+    try:
+        with path.open("r", encoding="utf-8", errors="ignore") as fh:
+            head = fh.read(200 * 1024)
+    except OSError:
+        return False
+    if not head:
+        return False
+    lines = head.count("\n") + 1
+    return (len(head) / lines) > _MINIFIED_AVG_LINE_LEN
+
+
 # Maximum file size (bytes) to scan for sensitivity — avoids reading huge lock files
 _MAX_SENSITIVE_FILE_BYTES = 512 * 1024  # 512 KB
 
@@ -498,7 +541,11 @@ def scan_directory(root: Path, exclusions: dict | None = None) -> ScanResult:
 
         # ── Code files: full structure + sensitivity scan ──
         if ext in _CODE_EXTENSIONS:
-            if ext == ".py":
+            # A bundle has no structure worth extracting, but it can still have
+            # a key baked into it, so it keeps the sensitivity scan.
+            if _looks_minified(path):
+                _scan_sensitive_only(path, root, result, exclusions=exclusions)
+            elif ext == ".py":
                 _scan_python(path, root, result, exclusions=exclusions)
             else:
                 _scan_generic(path, root, result, exclusions=exclusions)

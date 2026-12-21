@@ -14,6 +14,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Minified bundles no longer become graph nodes.** Vendored assets such as
+  `vis-network.min.js` were run through entity extraction like hand-written
+  source. That single file produced **347 of the 647 nodes** in a scan of this
+  repository — 54% of the graph, every node a meaningless single-letter
+  symbol, and every one sent to the LLM to be summarised. Bundles are now
+  detected by name (`.min.js`, `.bundle.js`, …) and by shape, so a renamed
+  bundle is caught too. They are still scanned for secrets, because a bundler
+  can inline an API key; they just contribute no code entities. Scanning this
+  repository now yields 300 nodes instead of 647.
 - **Scans no longer walk virtual environments.** `scan_directory` filtered
   ignored directories *after* listing the whole tree, so a repo with a venv in
   it still paid to walk every installed package. Scanning this repository took

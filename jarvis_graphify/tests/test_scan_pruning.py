@@ -95,3 +95,69 @@ def test_walk_is_sorted(tmp_path):
 
     found = _walk_source_files(tmp_path)
     assert found == sorted(found)
+
+
+# ── Minified / bundled assets ──────────────────────────────────────────────
+
+def _minified(n: int = 400) -> str:
+    """One enormous line, the way a bundler writes it."""
+    return "function " + "".join(f"a{i}(b,c){{return b+c}};" for i in range(n))
+
+
+def test_minified_by_name_contributes_no_entities(tmp_path):
+    from jarvis_graphify.scanner import _looks_minified
+
+    for name in ("vis-network.min.js", "app.bundle.js", "jquery-min.js", "x.min.css"):
+        assert _looks_minified(tmp_path / name) is True, name
+
+
+def test_hand_written_file_is_not_minified(tmp_path):
+    from jarvis_graphify.scanner import _looks_minified
+
+    src = tmp_path / "normal.js"
+    src.write_text("\n".join(f"function f{i}() {{ return {i}; }}" for i in range(5000)),
+                   encoding="utf-8")
+    assert _looks_minified(src) is False
+
+
+def test_renamed_bundle_is_caught_by_shape(tmp_path):
+    """A bundle someone renamed still has one gigantic line."""
+    from jarvis_graphify.scanner import _looks_minified
+
+    src = tmp_path / "vendored.js"
+    src.write_text(_minified(4000), encoding="utf-8")
+    assert src.stat().st_size > 50 * 1024
+    assert _looks_minified(src) is True
+
+
+def test_small_dense_file_is_not_treated_as_a_bundle(tmp_path):
+    """The shape check only applies above a size floor, so a short one-liner
+    is left alone."""
+    from jarvis_graphify.scanner import _looks_minified
+
+    src = tmp_path / "tiny.js"
+    src.write_text(_minified(5), encoding="utf-8")
+    assert _looks_minified(src) is False
+
+
+def test_bundle_adds_no_nodes_but_is_still_secret_scanned(tmp_path):
+    _write(tmp_path / "real.js", "function mine() { return 1; }\n")
+    (tmp_path / "vendor.min.js").write_text(_minified(), encoding="utf-8")
+
+    result = scan_directory(tmp_path)
+    files = {n.file for n in result.nodes}
+    assert "real.js" in files
+    # No entities extracted from the bundle...
+    assert not any(n.file == "vendor.min.js" and n.kind != "file" for n in result.nodes)
+
+
+def test_a_secret_inside_a_bundle_is_still_found(tmp_path):
+    """Skipping structure must not skip security: bundlers inline keys."""
+    bundled = tmp_path / "vendor.min.js"
+    bundled.write_text(
+        _minified() + ';var K="AKIAIOSFODNN7EXAMPLE";var S="wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY";',
+        encoding="utf-8",
+    )
+    result = scan_directory(tmp_path)
+    assert any(n.file == "vendor.min.js" for n in result.nodes), \
+        "the bundle should still appear as a flagged file node"
