@@ -12,6 +12,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- **Scans no longer walk virtual environments.** `scan_directory` filtered
+  ignored directories *after* listing the whole tree, so a repo with a venv in
+  it still paid to walk every installed package. Scanning this repository took
+  over four minutes and had not finished; it now takes under ten seconds.
+  Ignored directories are pruned before descent, and a virtual environment is
+  recognised by its `pyvenv.cfg` rather than by name — the name list did not
+  have `.build-venv`, which this project's own build script creates. The
+  ignore list also gained the common build, cache and dependency directories
+  (`target`, `.next`, `vendor`, `.ruff_cache`, `site-packages`, and others).
+  Node output is unchanged: verified identical on a clean checkout.
+
 ## [1.4.0] — 2026-12-20
 
 Distribution is now served from this repository alone. Releases used to be

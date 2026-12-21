@@ -6,7 +6,7 @@ from pathlib import Path
 
 from . import env
 from .enricher import enrich_nodes
-from .scanner import _CODE_EXTENSIONS, _IGNORE_DIRS, scan_directory
+from .scanner import _CODE_EXTENSIONS, _walk_source_files, scan_directory
 
 OUT_DIR = env.out_dir_name()  # JARVIS_GRAPHIFY_OUT_DIR
 
@@ -17,12 +17,10 @@ def get_changed_files(root: Path, graph_json_path: Path) -> set[str] | None:
         return None
     graph_mtime = graph_json_path.stat().st_mtime
     changed: set[str] = set()
-    for path in root.rglob("*"):
+    for path in _walk_source_files(root):
         if not path.is_file():
             continue
         if path.suffix.lower() not in _CODE_EXTENSIONS:
-            continue
-        if any(part in _IGNORE_DIRS or part.endswith(".egg-info") for part in path.parts):
             continue
         if path.stat().st_mtime > graph_mtime:
             try:

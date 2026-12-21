@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ast
 import fnmatch
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -13,10 +14,55 @@ from .sensitive import scan_file_for_sensitive, summarise_findings
 NodeKind = Literal["function", "class", "method", "import", "file", "package", "project"]
 
 _IGNORE_DIRS = {
-    ".git", ".venv", "venv", "node_modules", "__pycache__", ".mypy_cache",
-    ".pytest_cache", "dist", "build", ".tox", ".eggs", "*.egg-info",
+    # VCS / editors
+    ".git", ".hg", ".svn", ".idea", ".vscode",
+    # Python environments and caches
+    ".venv", "venv", ".virtualenv", ".direnv", "site-packages",
+    "__pycache__", ".mypy_cache", ".pytest_cache", ".ruff_cache", ".tox",
+    ".eggs", "*.egg-info",
+    # Build output
+    "dist", "build", "target", "out", ".next", ".nuxt",
+    # Dependency trees
+    "node_modules", "bower_components", "vendor",
+    # Coverage / misc caches
+    "htmlcov", ".coverage", ".cache", ".gradle",
+    # Our own output
     "jarvis-graphify-out", "graphify-out",
 }
+
+
+def _is_virtualenv(d: Path) -> bool:
+    """True when d is a Python virtual environment, whatever it is called.
+
+    The name list above cannot cover every convention — this repo's own build
+    script creates `.build-venv`, and `.rglob` happily walked every package in
+    it, turning a seconds-long scan into a multi-minute one. `pyvenv.cfg` is
+    written by `venv` and `virtualenv` alike, so it identifies one by structure
+    rather than by name."""
+    try:
+        return (d / "pyvenv.cfg").is_file()
+    except OSError:
+        return False
+
+
+def _walk_source_files(root: Path) -> list[Path]:
+    """Every file under root, with ignored directories pruned before descent.
+
+    Filtering paths after the fact (the previous `rglob` + skip approach) still
+    pays to walk the whole tree; pruning `dirnames` in place means os.walk never
+    enters it at all. The result is sorted so node ordering — and therefore
+    which duplicate survives deduplication — is unchanged."""
+    found: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        here = Path(dirpath)
+        dirnames[:] = [
+            d for d in dirnames
+            if d not in _IGNORE_DIRS
+            and not d.endswith(".egg-info")
+            and not _is_virtualenv(here / d)
+        ]
+        found.extend(here / f for f in filenames)
+    return sorted(found)
 
 _CODE_EXTENSIONS = {
     ".py", ".js", ".ts", ".tsx", ".jsx", ".java", ".go", ".rb", ".rs",
@@ -444,10 +490,7 @@ def scan_directory(root: Path, exclusions: dict | None = None) -> ScanResult:
     """Recursively scan root for code files and return a ScanResult."""
     result = ScanResult()
 
-    for path in sorted(root.rglob("*")):
-        # skip ignored dirs
-        if any(part in _IGNORE_DIRS or part.endswith(".egg-info") for part in path.parts):
-            continue
+    for path in _walk_source_files(root):
         if not path.is_file():
             continue
 
