@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "jarvis-graphify"
-version = "1.4.0"
+version = "1.5.0"
 description = "Enriched code knowledge graph — working summaries per node, library intelligence, and semantic search over your codebase"
 readme = "README.md"
 license = { file = "LICENSE" }

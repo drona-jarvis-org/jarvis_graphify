@@ -10,7 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 > consolidated below under 1.2.0 rather than renumbered after the fact, since
 > the published artifacts carry that version.
 
-## [Unreleased]
+## [1.5.0] — 2026-12-22
+
+Two scanner fixes, both found by pointing the tool at its own repository.
+Together they take a scan of this project from **over four minutes and
+unfinished** to **4.5 seconds**, and from 647 nodes to 319 — the nodes that
+went away being minifier symbols out of a vendored bundle.
+
+If you installed 1.4.0, you have neither fix: both landed after it was cut.
 
 ### Added
 
@@ -27,7 +34,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   detected by name (`.min.js`, `.bundle.js`, …) and by shape, so a renamed
   bundle is caught too. They are still scanned for secrets, because a bundler
   can inline an API key; they just contribute no code entities. Scanning this
-  repository now yields 300 nodes instead of 647.
+  repository now yields 319 nodes instead of 647, and the bundle contributes
+  none of them.
 - **Scans no longer walk virtual environments.** `scan_directory` filtered
   ignored directories *after* listing the whole tree, so a repo with a venv in
   it still paid to walk every installed package. Scanning this repository took
@@ -38,6 +46,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   ignore list also gained the common build, cache and dependency directories
   (`target`, `.next`, `vendor`, `.ruff_cache`, `site-packages`, and others).
   Node output is unchanged: verified identical on a clean checkout.
+
+### Changed
+
+- The release workflow moved off the Node 20 action versions GitHub had begun
+  warning about on every run (`checkout` v4→v7, `setup-python` v5→v7,
+  `upload-artifact` v4→v7, `download-artifact` v4→v8).
 
 ## [1.4.0] — 2026-12-20
 
@@ -211,7 +225,8 @@ keeps working exactly as before, and every default is unchanged.
 - Initial release: multi-language scanning, LLM-enriched per-node summaries,
   interactive `graph.html`, and `graph_understanding.md`.
 
-[Unreleased]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.3.0...v1.4.0
 [1.3.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.2.0...v1.3.0
 [1.2.0]: https://github.com/drona-jarvis-org/jarvis_graphify/compare/v1.1.0...v1.2.0
